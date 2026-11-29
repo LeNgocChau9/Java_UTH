@@ -96,9 +96,12 @@ function FloatingChatBotInner() {
   const [unreadCount, setUnreadCount] = useState(0);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversationIdRef = useRef<number | null>(null);
   const isOpenRef = useRef(false);
+  const isNearBottomRef = useRef(true);
+  const lastMessageKeyRef = useRef("");
 
   conversationIdRef.current = conversationId;
   isOpenRef.current = isOpen;
@@ -151,9 +154,27 @@ function FloatingChatBotInner() {
         }
         setPendingQueueCount(Number(res.pendingQueueCount ?? 0));
         if (Array.isArray(res.messages) && res.messages.length > 0) {
-          setMessages(res.messages.map(mapPersistedMessage));
+          const mapped = res.messages.map(mapPersistedMessage);
+          setMessages((prev) => {
+            if (prev.length === mapped.length) {
+              const prevLast = prev[prev.length - 1];
+              const nextLast = mapped[mapped.length - 1];
+              if (
+                prevLast?.id === nextLast?.id &&
+                prevLast?.content === nextLast?.content &&
+                prevLast?.status === nextLast?.status
+              ) {
+                return prev;
+              }
+            }
+            return mapped;
+          });
         } else {
-          setMessages([{ ...INITIAL_MESSAGE, timestamp: formatTime() }]);
+          setMessages((prev) =>
+            prev.length === 1 && prev[0].id === "init-1"
+              ? prev
+              : [{ ...INITIAL_MESSAGE, timestamp: formatTime() }]
+          );
         }
       } catch {
         // Keep current messages intact if history fetch temporarily fails
@@ -162,16 +183,35 @@ function FloatingChatBotInner() {
     [resolveActiveContext]
   );
 
-  // Auto scroll to bottom & clear unread count when opened
+  // Track whether user is near the bottom so scrolling up to read long replies is never interrupted
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
   useEffect(() => {
     if (isOpen) {
+      isNearBottomRef.current = true;
       scrollToBottom();
       setUnreadCount(0);
       setTimeout(() => inputRef.current?.focus(), 150);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const lastMsg = messages[messages.length - 1];
+    const currentKey = `${messages.length}:${lastMsg?.id ?? ""}:${lastMsg?.status ?? ""}`;
+    if (currentKey === lastMessageKeyRef.current) {
+      return;
+    }
+    lastMessageKeyRef.current = currentKey;
+    if (isOpen && (lastMsg?.role === "user" || isNearBottomRef.current)) {
+      scrollToBottom();
     }
   }, [isOpen, messages]);
 
@@ -253,7 +293,7 @@ function FloatingChatBotInner() {
     }
 
     const pollInterval = setInterval(() => {
-      if (pendingQueueCount > 0 || isOpenRef.current) {
+      if (pendingQueueCount > 0) {
         void loadHistory();
       }
     }, 3500);
@@ -543,6 +583,8 @@ function FloatingChatBotInner() {
 
             {/* Message Area */}
             <div
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
               style={{
                 flex: 1,
                 overflowY: "auto",
