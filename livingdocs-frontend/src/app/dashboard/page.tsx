@@ -62,6 +62,7 @@ function formatRelativeTime(isoString?: string | null): string {
 export default function DashboardPage() {
   const { roles } = useSession();
   const isStaff = roles.includes("STAFF") && !roles.includes("ADMIN") && !roles.includes("TECH_LEAD") && !roles.includes("MANAGER");
+  const canViewStaffQueue = roles.some((r) => ["STAFF", "MANAGER", "TECH_LEAD", "ADMIN"].includes(r));
 
   const [loading, setLoading] = useState(true);
   const [repositories, setRepositories] = useState<RepoItem[]>([]);
@@ -83,7 +84,9 @@ export default function DashboardPage() {
         apiClient.get<DriftAlertSummary[]>("/api/drift-alerts").then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => [] as DriftAlertSummary[]),
         dashboardService.getStats().catch(() => null),
         dashboardService.getTrend(undefined, 8).catch(() => [] as DashboardTrendItem[]),
-        reviewService.getStaffQueue().catch(() => [] as ReviewQueueItem[]),
+        canViewStaffQueue
+          ? reviewService.getStaffQueue().catch(() => [] as ReviewQueueItem[])
+          : Promise.resolve([] as ReviewQueueItem[]),
         reviewService.getReviewHistory().catch(() => [] as ReviewHistoryItem[]),
       ]);
 
@@ -102,7 +105,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canViewStaffQueue]);
 
   useEffect(() => {
     loadRealData();

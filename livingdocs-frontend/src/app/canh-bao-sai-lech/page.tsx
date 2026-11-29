@@ -928,18 +928,22 @@ function CanhBaoSaiLechContent() {
     router.push(`/tai-lieu-cua-toi/editor?docId=${targetDocId}&fromAlert=${alertItem.id}`);
   };
 
+  const isAlertActionable = (status?: string) => {
+    const s = (status || "").toUpperCase();
+    return s === "OPEN" || s === "PENDING";
+  };
+
   // Hành động 3: Bỏ qua (Đánh dấu trạng thái IGNORED)
   const handleIgnore = async (alertItem: DriftAlertItem) => {
+    if (!isAlertActionable(alertItem.status)) {
+      return;
+    }
     setIgnoringId(alertItem.id);
     try {
-      try {
-        await apiClient.patch(`/api/drift-alerts/${alertItem.id}`, {
-          action: "IGNORE",
-          comment: "Người dùng chọn bỏ qua cảnh báo này từ Trung tâm Cảnh báo",
-        });
-      } catch (e) {
-        console.info("Simulating ignore alert #", alertItem.id);
-      }
+      await apiClient.patch(`/api/drift-alerts/${alertItem.id}`, {
+        action: "IGNORE",
+        comment: "Người dùng chọn bỏ qua cảnh báo này từ Trung tâm Cảnh báo",
+      });
 
       setAlerts((prev) =>
         prev.map((a) => (a.id === alertItem.id ? { ...a, status: "IGNORED" } : a))
@@ -955,7 +959,7 @@ function CanhBaoSaiLechContent() {
         setSuccessToast((prev) => ({ ...prev, show: false }));
       }, 4000);
     } catch (err: any) {
-      alert("Lỗi khi bỏ qua cảnh báo: " + (err.message || "Lỗi hệ thống"));
+      alert("Không thể bỏ qua cảnh báo: " + (err.response?.data?.message || err.message || "Lỗi hệ thống"));
     } finally {
       setIgnoringId(null);
     }
@@ -2062,7 +2066,7 @@ function CanhBaoSaiLechContent() {
                 {/* 3 NÚT HÀNH ĐỘNG NHANH TRÊN HEADER: Chấp nhận đề xuất, Chỉnh sửa, Bỏ qua */}
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   {/* Nút 1: Chấp nhận đề xuất (Tạo bản nháp mới) */}
-                  {selectedAlert.status === "RESOLVED" || selectedAlert.status === "DRAFT_CREATED" ? (
+                  {!isAlertActionable(selectedAlert.status) ? (
                     <button
                       type="button"
                       onClick={() => handleEdit(selectedAlert)}
@@ -2077,7 +2081,7 @@ function CanhBaoSaiLechContent() {
                       }}
                     >
                       <CheckCircle2 size={14} />
-                      Đã giải quyết (Mở Editor v2.1)
+                      {selectedAlert.status === "IGNORED" ? "Đã bỏ qua (Mở Editor)" : "Đã giải quyết (Mở Editor)"}
                     </button>
                   ) : (
                     <button
@@ -2132,7 +2136,7 @@ function CanhBaoSaiLechContent() {
                   </button>
 
                   {/* Nút 3: Bỏ qua (Đánh dấu trạng thái IGNORED) */}
-                  {selectedAlert.status !== "IGNORED" && (
+                  {isAlertActionable(selectedAlert.status) && (
                     <button
                       type="button"
                       disabled={ignoringId === selectedAlert.id}
@@ -2323,35 +2327,37 @@ function CanhBaoSaiLechContent() {
                     {/* 3 Nút thao tác nhanh ngay trên khung Diff: Chấp nhận đề xuất, Chỉnh sửa thêm, Loại bỏ phiên bản cập nhật */}
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       {/* Nút 1: Chấp nhận đề xuất */}
-                      <button
-                        type="button"
-                        disabled={acceptingId === selectedAlert.id}
-                        onClick={() => handleAcceptFix(selectedAlert)}
-                        className="ld-btn ld-btn-primary ld-btn-sm"
-                        title="Tự động áp dụng đề xuất của AI và tạo bản nháp DRAFT v2.1"
-                        style={{
-                          background: "#087f5b",
-                          color: "#ffffff",
-                          gap: 6,
-                          fontSize: 12,
-                          padding: "6px 14px",
-                          fontWeight: 600,
-                          boxShadow: "0 2px 6px rgba(8, 127, 91, 0.2)",
-                          cursor: acceptingId === selectedAlert.id ? "not-allowed" : "pointer",
-                        }}
-                      >
-                        {acceptingId === selectedAlert.id ? (
-                          <>
-                            <RefreshCw size={13} className="animate-spin" />
-                            Đang xử lý...
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 size={13} />
-                            Chấp nhận đề xuất
-                          </>
-                        )}
-                      </button>
+                      {isAlertActionable(selectedAlert.status) && (
+                        <button
+                          type="button"
+                          disabled={acceptingId === selectedAlert.id}
+                          onClick={() => handleAcceptFix(selectedAlert)}
+                          className="ld-btn ld-btn-primary ld-btn-sm"
+                          title="Tự động áp dụng đề xuất của AI và tạo bản nháp DRAFT v2.1"
+                          style={{
+                            background: "#087f5b",
+                            color: "#ffffff",
+                            gap: 6,
+                            fontSize: 12,
+                            padding: "6px 14px",
+                            fontWeight: 600,
+                            boxShadow: "0 2px 6px rgba(8, 127, 91, 0.2)",
+                            cursor: acceptingId === selectedAlert.id ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {acceptingId === selectedAlert.id ? (
+                            <>
+                              <RefreshCw size={13} className="animate-spin" />
+                              Đang xử lý...
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 size={13} />
+                              Chấp nhận đề xuất
+                            </>
+                          )}
+                        </button>
+                      )}
 
                       {/* Nút 2: Chỉnh sửa thêm */}
                       <button
@@ -2374,7 +2380,7 @@ function CanhBaoSaiLechContent() {
                       </button>
 
                       {/* Nút 3: Loại bỏ phiên bản cập nhật */}
-                      {selectedAlert.status !== "IGNORED" && (
+                      {isAlertActionable(selectedAlert.status) && (
                         <button
                           type="button"
                           disabled={ignoringId === selectedAlert.id}
@@ -2892,14 +2898,17 @@ function CanhBaoSaiLechContent() {
                 }}
               >
                 <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    onClick={() => handleIgnore(selectedAlert)}
-                    className="ld-btn ld-btn-ghost ld-btn-sm"
-                    style={{ fontSize: 12, color: "#64748b" }}
-                  >
-                    <XCircle size={13} /> Bỏ qua cảnh báo
-                  </button>
+                  {isAlertActionable(selectedAlert.status) && (
+                    <button
+                      type="button"
+                      disabled={ignoringId === selectedAlert.id}
+                      onClick={() => handleIgnore(selectedAlert)}
+                      className="ld-btn ld-btn-ghost ld-btn-sm"
+                      style={{ fontSize: 12, color: "#64748b" }}
+                    >
+                      <XCircle size={13} /> Bỏ qua cảnh báo
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2910,7 +2919,7 @@ function CanhBaoSaiLechContent() {
                     <Edit3 size={13} /> Chỉnh sửa thủ công
                   </button>
 
-                  {selectedAlert.status !== "RESOLVED" && (
+                  {isAlertActionable(selectedAlert.status) && (
                     <button
                       type="button"
                       disabled={acceptingId === selectedAlert.id}
