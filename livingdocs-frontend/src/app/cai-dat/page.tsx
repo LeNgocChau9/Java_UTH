@@ -75,25 +75,22 @@ const ROUTING_MODES = [
 
 const WEBHOOK_PROVIDERS_META: Record<
   string,
-  { label: string; badge: string; placeholderUrl: string; description: string }
+  { label: string; badge: string; placeholderUrl: string }
 > = {
   SLACK: {
     label: "Slack Incoming Webhook",
     badge: "Slack",
     placeholderUrl: "https://hooks.slack.com/services/<WORKSPACE>/<CHANNEL>/<TOKEN>",
-    description: "Gửi thẻ Block Kit & Attachments kèm dải màu trạng thái vào kênh Slack của nhóm.",
   },
   DISCORD: {
     label: "Discord Webhook",
     badge: "Discord",
     placeholderUrl: "https://discord.com/api/webhooks/123456789012345678/xxxxxxxxxxxxxxxxxxxxxxxx",
-    description: "Gửi Embeds định dạng đẹp với mã màu thập phân trực tiếp vào kênh Discord.",
   },
   CUSTOM_WEBHOOK: {
     label: "Custom Webhook",
     badge: "JSON / HMAC",
     placeholderUrl: "https://hooks.your-domain.com/livingdocs/events",
-    description: "Đẩy payload JSON chuẩn { event, timestamp, data } kèm chữ ký HMAC-SHA256 (tùy chọn).",
   },
 };
 
@@ -1550,9 +1547,6 @@ jobs:
                   <h2 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
                     Tích hợp Webhook Ngoài (Slack / Discord / Custom)
                   </h2>
-                  <p style={{ fontSize: 12, color: "#64748b", margin: "2px 0 0 0" }}>
-                    Tự động bắn thông báo định dạng giàu khi có Drift HIGH/CRITICAL, khi gửi Staff duyệt hoặc khi Manager PUBLISHED.
-                  </p>
                 </div>
               </div>
 
@@ -1583,7 +1577,6 @@ jobs:
                       label: item.provider,
                       badge: item.provider,
                       placeholderUrl: "https://...",
-                      description: "",
                     };
                     const fb = integrationFeedback[item.provider];
                     const isSavingItem = integrationSavingProvider === item.provider;
@@ -1619,7 +1612,6 @@ jobs:
                                 {item.enabled ? "Đang bật" : "Đang tắt"}
                               </span>
                             </div>
-                            <p style={{ fontSize: 12, color: "#64748b", margin: "2px 0 0 0" }}>{meta.description}</p>
                           </div>
 
                           <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
