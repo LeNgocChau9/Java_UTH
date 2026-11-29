@@ -34,13 +34,15 @@ _CONCEPTUAL_CUES_RE = re.compile(
 
 _DATA_QUERY_CUES_RE = re.compile(
     r"(bao nhiêu|số lượng|tổng số|\bđếm\b|thống kê|liệt kê|danh sách|hiển thị|\btop\s+\d+|"
+    r"tên các|những ai|ai là|có những|gồm những|cho biết tên|xem tên|"
     r"mới nhất|đang mở|chưa có tài liệu|how many|\bcount\b|\blist\b|\bshow\b|\bstats\b|\bselect\b)",
     re.IGNORECASE,
 )
 
 _DOMAIN_NOUNS_RE = re.compile(
     r"(tài liệu|document|documents|drift|cảnh báo|alert|alerts|pull request|\bpr\b|commit|commits|"
-    r"code entity|code_entities|repository|repositories|\bkho\b|workspace|changelog|review|template|collection|job)",
+    r"code entity|code_entities|repository|repositories|\bkho\b|workspace|changelog|review|template|collection|job|"
+    r"người dùng|thành viên|nhân viên|tài khoản|doanh nghiệp|member|members|enterprise)",
     re.IGNORECASE,
 )
 
@@ -167,7 +169,8 @@ class TextToSqlService:
             "2. Use ONLY unqualified table and view names exactly as defined in the provided schema DDL.\n"
             "3. Use exact column names from the schema DDL (for example, documents.repo_id and drift_alerts.repo_id).\n"
             "4. Never generate INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, COPY, DO, pg_sleep, or access system catalogs.\n"
-            "5. Filter by the provided repository_id/repo_id or workspace_id context when relevant."
+            "5. Filter by the provided repository_id/repo_id or workspace_id context when relevant.\n"
+            "6. For member/account names, emails, roles, or statuses, query v_member_directory."
         )
 
         ctx = request.context

@@ -339,7 +339,8 @@ public class GeminiDirectClient {
                 + "Quy tắc:\n"
                 + "1. Nếu câu hỏi hỏi về số liệu/danh sách/thống kê trong DB, đặt intent=\"SQL_QUERY\", sql là 1 câu SELECT hoặc WITH...SELECT không dấu ';', dùng đúng tên bảng không tiền tố public., không comment.\n"
                 + "2. Nếu câu hỏi mang tính khái niệm/hướng dẫn sử dụng LivingDocs, đặt intent=\"GENERAL_CHAT\", sql=null, reply ngắn gọn bằng tiếng Việt.\n"
-                + "3. Tuyệt đối không sinh INSERT/UPDATE/DELETE/DROP/ALTER/TRUNCATE/COPY/pg_sleep hoặc truy cập bảng nhạy cảm.";
+                + "3. Tuyệt đối không sinh INSERT/UPDATE/DELETE/DROP/ALTER/TRUNCATE/COPY/pg_sleep hoặc truy cập bảng nhạy cảm.\n"
+                + "4. Khi câu hỏi hỏi về tên/email/vai trò/trạng thái người dùng hoặc thành viên, hãy truy vấn bảng v_member_directory.";
 
         StringBuilder userPrompt = new StringBuilder();
         userPrompt.append("### SANITIZED SCHEMA DDL (NO RAW ROWS):\n")

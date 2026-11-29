@@ -20,6 +20,7 @@ public class SqlSafetyValidator {
             "roles",
             "supported_languages",
             "workspace_members",
+            "v_member_directory",
             "repositories",
             "pull_requests",
             "commits",

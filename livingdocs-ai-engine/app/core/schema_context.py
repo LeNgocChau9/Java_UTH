@@ -40,6 +40,17 @@ DEFAULT_SANITIZED_SCHEMA_DDL = """CREATE TABLE IF NOT EXISTS workspaces (
     updated_at timestamp with time zone
 );
 
+CREATE TABLE IF NOT EXISTS v_member_directory (
+    user_id bigint NOT NULL,
+    full_name character varying(150) NOT NULL,
+    email character varying(255) NOT NULL,
+    status character varying(50) NOT NULL,
+    workspace_id bigint,
+    github_username character varying(100),
+    role_name character varying(50),
+    created_at timestamp with time zone
+);
+
 CREATE TABLE IF NOT EXISTS repositories (
     repository_id bigserial NOT NULL,
     workspace_id bigint NOT NULL,

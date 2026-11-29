@@ -29,6 +29,18 @@ public class SqlSchemaProvider {
             "(?i)\\b(password_hash|new_password_temp|token_hash|token_prefix|access_token_encrypted|"
                     + "setting_value|config_json|secret_configured|payload_json|embedding\\s+vector)\\b");
 
+    private static final String SAFE_MEMBER_DIRECTORY_DDL = """
+            CREATE TABLE IF NOT EXISTS v_member_directory (
+                user_id bigint NOT NULL,
+                full_name character varying(150) NOT NULL,
+                email character varying(255) NOT NULL,
+                status character varying(50) NOT NULL,
+                workspace_id bigint,
+                github_username character varying(100),
+                role_name character varying(50),
+                created_at timestamp with time zone
+            );""";
+
     private final Resource schemaResource;
     private volatile String cachedSanitizedDdl;
 
@@ -78,6 +90,9 @@ public class SqlSchemaProvider {
                 unqualified = stripSensitiveColumns(unqualified);
             }
             kept.add(unqualified + ";");
+        }
+        if (!kept.isEmpty()) {
+            kept.add(SAFE_MEMBER_DIRECTORY_DDL);
         }
         return String.join("\n\n", kept);
     }

@@ -169,6 +169,10 @@ public class SafeSqlExecutorService {
                 args.add(workspaceId);
                 yield "workspace_members AS (SELECT wm.* FROM public.workspace_members wm WHERE wm.workspace_id = ?)";
             }
+            case "v_member_directory" -> {
+                args.add(workspaceId);
+                yield "v_member_directory AS (SELECT u.user_id, u.full_name, u.email, u.status, u.workspace_id, u.github_username, r.role_name, u.created_at FROM public.users u LEFT JOIN public.roles r ON r.role_id = u.role_id WHERE u.workspace_id = ?)";
+            }
             case "repositories" -> {
                 args.add(workspaceId);
                 if (repositoryId != null) {
