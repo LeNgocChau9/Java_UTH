@@ -666,7 +666,7 @@ export function LampLoginClient({
                     className="pt-0.5 text-xs font-semibold leading-relaxed"
                     style={{ color: "var(--ld-muted)" }}
                   >
-                    Tài khoản mới cần Quản trị viên phê duyệt và phân doanh nghiệp trước khi đăng nhập.
+                    Tài khoản mới cần Quản trị viên phê duyệt và phân nhóm trước khi đăng nhập.
                   </p>
                 )}
 

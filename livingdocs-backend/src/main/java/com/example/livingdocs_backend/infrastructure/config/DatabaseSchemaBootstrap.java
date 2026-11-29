@@ -507,6 +507,11 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         execQuietly("CREATE INDEX IF NOT EXISTS idx_pull_requests_repository_id ON pull_requests(repository_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_commits_repository_id ON commits(repository_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_doc_change_alerts_repo_status ON document_change_alerts(repository_id, status)");
+        execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS document_id BIGINT");
+        execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS method_name VARCHAR(255)");
+        execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS change_type VARCHAR(100)");
+        execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS draft_version_id BIGINT");
+        execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_drift_alerts_repo_id ON drift_alerts(repo_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_doc_change_policies_workspace_id ON document_change_policies(workspace_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_manager_delegations_workspace_id ON manager_approval_delegations(workspace_id)");

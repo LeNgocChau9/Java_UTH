@@ -960,7 +960,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   alignItems: "center",
                   gap: 3,
                 }}
-                title={user?.enterpriseName || (isAdmin ? "Quản trị toàn hệ thống" : "Chưa phân doanh nghiệp")}
+                title={user?.enterpriseName || (isAdmin ? "Quản trị toàn hệ thống" : "Chưa phân nhóm")}
               >
                 <Building2 size={10} style={{ flexShrink: 0 }} />
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -1124,16 +1124,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {ready && signedIn && isAdmin && adminEnterprises.length > 0 && (
             <div
               className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1"
-              title="Lọc dữ liệu toàn hệ thống theo phạm vi doanh nghiệp (chỉ ADMIN)"
+              title="Lọc dữ liệu toàn hệ thống theo phạm vi nhóm (chỉ ADMIN)"
             >
               <Building2 size={14} className="shrink-0 text-emerald-700" />
               <select
-                aria-label="Phạm vi doanh nghiệp"
+                aria-label="Phạm vi nhóm"
                 value={adminScopeId ? String(adminScopeId) : ""}
                 onChange={(e) => handleAdminScopeChange(e.target.value)}
                 className="max-w-[180px] cursor-pointer bg-transparent text-xs font-semibold text-slate-700 outline-none"
               >
-                <option value="">Tất cả doanh nghiệp</option>
+                <option value="">Tất cả nhóm</option>
                 {adminEnterprises.map((ent) => (
                   <option key={ent.enterpriseId} value={String(ent.enterpriseId)}>
                     {ent.name}
@@ -1590,7 +1590,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Building2 size={15} style={{ flexShrink: 0, color: "#d97706" }} />
               <span>
-                Tài khoản của bạn chưa được gán vào doanh nghiệp nào. Vui lòng liên hệ Quản trị viên để truy cập dữ liệu doanh nghiệp.
+                Tài khoản của bạn chưa được gán vào nhóm nào. Vui lòng liên hệ Quản trị viên để truy cập dữ liệu nhóm.
               </span>
             </div>
           )}
@@ -1946,10 +1946,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <span style={{ fontSize: 11, color: "#64748b", fontWeight: 500, display: "block" }}>
-                      Doanh nghiệp
+                      Nhóm
                     </span>
                     <span style={{ fontSize: 13, color: "#0f172a", fontWeight: 600 }}>
-                      {user?.enterpriseName || (isAdmin ? "Quản trị toàn hệ thống" : "Chưa phân doanh nghiệp")}
+                      {user?.enterpriseName || (isAdmin ? "Quản trị toàn hệ thống" : "Chưa phân nhóm")}
                     </span>
                   </div>
                 </div>

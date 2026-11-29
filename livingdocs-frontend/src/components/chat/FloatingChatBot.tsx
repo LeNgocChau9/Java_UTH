@@ -344,7 +344,7 @@ function FloatingChatBotInner() {
           replyText =
             typeof backendMsg === "string" && backendMsg.trim()
               ? backendMsg
-              : "Bạn không có quyền truy cập ngữ cảnh tài liệu hoặc kho lưu trữ thuộc doanh nghiệp khác.";
+              : "Bạn không có quyền truy cập ngữ cảnh tài liệu hoặc kho lưu trữ thuộc nhóm khác.";
         } else if (caught.response?.status === 400 || caught.response?.status === 401) {
           replyText =
             typeof backendMsg === "string" && backendMsg.trim()

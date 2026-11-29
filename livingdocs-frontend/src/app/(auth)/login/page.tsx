@@ -13,7 +13,7 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   account_disabled:
     "Tài khoản của bạn đã bị khóa bởi Quản trị viên. Vui lòng liên hệ quản trị hệ thống.",
   no_enterprise:
-    "Tài khoản của bạn chưa được phân vào doanh nghiệp nào để liên kết GitHub. Vui lòng liên hệ Quản trị viên.",
+    "Tài khoản của bạn chưa được phân vào nhóm nào để liên kết GitHub. Vui lòng liên hệ Quản trị viên.",
 };
 
 const OAUTH_NOTICE_MESSAGES: Record<string, string> = {

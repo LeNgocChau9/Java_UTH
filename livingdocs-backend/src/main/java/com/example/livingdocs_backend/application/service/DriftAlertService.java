@@ -24,6 +24,7 @@ import com.example.livingdocs_backend.infrastructure.persistence.repository.Spri
 import com.example.livingdocs_backend.infrastructure.security.TenantAccessService;
 import com.example.livingdocs_backend.infrastructure.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -43,6 +44,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class DriftAlertService {
@@ -111,8 +113,8 @@ public class DriftAlertService {
     /**
      * Trả về danh sách cảnh báo trôi dạt kèm dữ liệu thật từ documents, document_versions,
      * repositories, pull_requests, doc_code_links, code_entities và drift_alerts để UI không phải hardcode dữ liệu giả.
+     * Không bọc 1 @Transactional duy nhất để mỗi truy vấn bổ sung chạy độc lập (lỗi schema ở bảng phụ không làm hỏng giao dịch PostgreSQL).
      */
-    @Transactional(readOnly = true)
     public List<Map<String, Object>> findAllEnriched(Long repositoryId, String status) {
         List<DocumentChangeAlertEntity> rawAlerts = findAll(repositoryId, status);
         if (rawAlerts == null || rawAlerts.isEmpty()) {
@@ -144,59 +146,87 @@ public class DriftAlertService {
 
         Map<Long, DocumentEntity> docById = new HashMap<>();
         if (documentRepository != null && !docIds.isEmpty()) {
-            documentRepository.findAllById(docIds).forEach(d -> docById.put(d.getDocId(), d));
+            try {
+                documentRepository.findAllById(docIds).forEach(d -> docById.put(d.getDocId(), d));
+            } catch (Exception ex) {
+                log.warn("[DriftAlertService] Bỏ qua enrich documents: {}", ex.getMessage());
+            }
         }
 
         Map<Long, RepositoryEntity> repoById = new HashMap<>();
         if (repositoryRepository != null && !repoIds.isEmpty()) {
-            repositoryRepository.findAllById(repoIds).forEach(r -> repoById.put(r.getRepositoryId(), r));
+            try {
+                repositoryRepository.findAllById(repoIds).forEach(r -> repoById.put(r.getRepositoryId(), r));
+            } catch (Exception ex) {
+                log.warn("[DriftAlertService] Bỏ qua enrich repositories: {}", ex.getMessage());
+            }
         }
 
         Map<Long, PullRequestEntity> prById = new HashMap<>();
         if (pullRequestRepository != null && !prIds.isEmpty()) {
-            pullRequestRepository.findAllById(prIds).forEach(p -> prById.put(p.getPrId(), p));
+            try {
+                pullRequestRepository.findAllById(prIds).forEach(p -> prById.put(p.getPrId(), p));
+            } catch (Exception ex) {
+                log.warn("[DriftAlertService] Bỏ qua enrich pull_requests: {}", ex.getMessage());
+            }
         }
 
         Map<Long, String> latestDocContentByDocId = new HashMap<>();
         Map<Long, String> draftContentByVersionId = new HashMap<>();
         if (documentVersionRepository != null) {
-            for (Long docId : docIds) {
-                documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(docId)
-                        .map(DocumentVersionEntity::getContent)
-                        .ifPresent(c -> latestDocContentByDocId.put(docId, truncate(c, MAX_DOC_CONTENT_CHARS)));
-            }
-            if (!draftVersionIds.isEmpty()) {
-                documentVersionRepository.findAllById(draftVersionIds)
-                        .forEach(v -> draftContentByVersionId.put(v.getVersionId(), truncate(v.getContent(), MAX_DOC_CONTENT_CHARS)));
+            try {
+                for (Long docId : docIds) {
+                    documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(docId)
+                            .map(DocumentVersionEntity::getContent)
+                            .ifPresent(c -> latestDocContentByDocId.put(docId, truncate(c, MAX_DOC_CONTENT_CHARS)));
+                }
+                if (!draftVersionIds.isEmpty()) {
+                    documentVersionRepository.findAllById(draftVersionIds)
+                            .forEach(v -> draftContentByVersionId.put(v.getVersionId(), truncate(v.getContent(), MAX_DOC_CONTENT_CHARS)));
+                }
+            } catch (Exception ex) {
+                log.warn("[DriftAlertService] Bỏ qua enrich document_versions: {}", ex.getMessage());
             }
         }
 
         Map<Long, List<DocCodeLinkEntity>> linksByDocId = new HashMap<>();
         Set<Long> linkedEntityIds = new HashSet<>();
         if (docCodeLinkRepository != null) {
-            for (Long docId : docIds) {
-                List<DocCodeLinkEntity> links = docCodeLinkRepository.findByDocumentId(docId);
-                if (links != null && !links.isEmpty()) {
-                    linksByDocId.put(docId, links);
-                    for (DocCodeLinkEntity l : links) {
-                        if (l.getEntityId() != null) linkedEntityIds.add(l.getEntityId());
+            try {
+                for (Long docId : docIds) {
+                    List<DocCodeLinkEntity> links = docCodeLinkRepository.findByDocumentId(docId);
+                    if (links != null && !links.isEmpty()) {
+                        linksByDocId.put(docId, links);
+                        for (DocCodeLinkEntity l : links) {
+                            if (l.getEntityId() != null) linkedEntityIds.add(l.getEntityId());
+                        }
                     }
                 }
+            } catch (Exception ex) {
+                log.warn("[DriftAlertService] Bỏ qua enrich doc_code_links: {}", ex.getMessage());
             }
         }
 
         Map<Long, CodeEntityJpaEntity> entityById = new HashMap<>();
         if (codeEntityRepository != null && !linkedEntityIds.isEmpty()) {
-            codeEntityRepository.findAllById(linkedEntityIds).forEach(e -> entityById.put(e.getEntityId(), e));
+            try {
+                codeEntityRepository.findAllById(linkedEntityIds).forEach(e -> entityById.put(e.getEntityId(), e));
+            } catch (Exception ex) {
+                log.warn("[DriftAlertService] Bỏ qua enrich code_entities: {}", ex.getMessage());
+            }
         }
 
         Map<Long, List<DriftAlertEntity>> ciAlertsByRepoId = new HashMap<>();
         if (jpaDriftAlertRepository != null) {
-            for (Long rId : repoIds) {
-                List<DriftAlertEntity> list = jpaDriftAlertRepository.findByRepoId(rId);
-                if (list != null && !list.isEmpty()) {
-                    ciAlertsByRepoId.put(rId, list);
+            try {
+                for (Long rId : repoIds) {
+                    List<DriftAlertEntity> list = jpaDriftAlertRepository.findByRepoId(rId);
+                    if (list != null && !list.isEmpty()) {
+                        ciAlertsByRepoId.put(rId, list);
+                    }
                 }
+            } catch (Exception ex) {
+                log.warn("[DriftAlertService] Bỏ qua enrich drift_alerts: {}", ex.getMessage());
             }
         }
 

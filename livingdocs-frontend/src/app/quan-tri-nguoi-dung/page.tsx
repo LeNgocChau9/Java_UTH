@@ -322,10 +322,10 @@ export default function AdminUsersPage() {
       setSuccessMsg(
         targetName
           ? `Đã phân ${user.fullName} vào ${targetName}.`
-          : `Đã gỡ ${user.fullName} khỏi doanh nghiệp.`,
+          : `Đã gỡ ${user.fullName} khỏi nhóm.`,
       );
     } catch (err) {
-      setError(extractApiError(err, "Cập nhật doanh nghiệp cho tài khoản thất bại."));
+      setError(extractApiError(err, "Cập nhật nhóm cho tài khoản thất bại."));
     } finally {
       setBusyId(null);
     }
@@ -340,7 +340,7 @@ export default function AdminUsersPage() {
       setUsers((prev) => prev.map((u) => (u.userId === up.userId ? up : u)));
       setSuccessMsg(`Đã gỡ ${user.fullName} khỏi ${selectedEnterprise.name}.`);
     } catch (err) {
-      setError(extractApiError(err, "Không thể gỡ tài khoản khỏi doanh nghiệp."));
+      setError(extractApiError(err, "Không thể gỡ tài khoản khỏi nhóm."));
     } finally {
       setBusyId(null);
     }
@@ -494,7 +494,7 @@ export default function AdminUsersPage() {
     e.preventDefault();
     const trimmed = enterpriseNameInput.trim();
     if (!trimmed) {
-      setEnterpriseModalError("Vui lòng nhập tên doanh nghiệp.");
+      setEnterpriseModalError("Vui lòng nhập tên nhóm.");
       return;
     }
     setEnterpriseSaving(true);
@@ -504,7 +504,7 @@ export default function AdminUsersPage() {
         const created = await createEnterprise(trimmed);
         setEnterprises((prev) => [...prev, created]);
         setEnterpriseFilter(created.enterpriseId);
-        setSuccessMsg(`Đã tạo doanh nghiệp "${created.name}".`);
+        setSuccessMsg(`Đã tạo nhóm "${created.name}".`);
       } else if (enterpriseModalMode === "rename" && editingEnterprise) {
         const updated = await updateEnterprise(editingEnterprise.enterpriseId, trimmed);
         setEnterprises((prev) =>
@@ -515,13 +515,13 @@ export default function AdminUsersPage() {
             u.enterpriseId === updated.enterpriseId ? { ...u, enterpriseName: updated.name } : u,
           ),
         );
-        setSuccessMsg(`Đã đổi tên doanh nghiệp thành "${updated.name}".`);
+        setSuccessMsg(`Đã đổi tên nhóm thành "${updated.name}".`);
       }
       notifyEnterprisesChanged();
       setEnterpriseModalMode(null);
       setEditingEnterprise(null);
     } catch (err) {
-      setEnterpriseModalError(extractApiError(err, "Không thể lưu thông tin doanh nghiệp."));
+      setEnterpriseModalError(extractApiError(err, "Không thể lưu thông tin nhóm."));
     } finally {
       setEnterpriseSaving(false);
     }
@@ -543,7 +543,7 @@ export default function AdminUsersPage() {
         setAdminEnterpriseScope(null);
       }
       setEnterpriseFilter("ALL");
-      setSuccessMsg(`Đã xóa doanh nghiệp "${deleteEnterpriseTarget.name}".`);
+      setSuccessMsg(`Đã xóa nhóm "${deleteEnterpriseTarget.name}".`);
       setDeleteEnterpriseTarget(null);
       setDeleteNeedsForce(false);
       notifyEnterprisesChanged();
@@ -554,11 +554,11 @@ export default function AdminUsersPage() {
         setDeleteEnterpriseError(
           extractApiError(
             err,
-            "Doanh nghiệp này vẫn còn kho lưu trữ. Xác nhận xóa bắt buộc nếu bạn muốn xóa kèm toàn bộ dữ liệu.",
+            "Nhóm này vẫn còn kho lưu trữ. Xác nhận xóa bắt buộc nếu bạn muốn xóa kèm toàn bộ dữ liệu.",
           ),
         );
       } else {
-        setDeleteEnterpriseError(extractApiError(err, "Không thể xóa doanh nghiệp."));
+        setDeleteEnterpriseError(extractApiError(err, "Không thể xóa nhóm."));
       }
     } finally {
       setDeletingEnterprise(false);
@@ -596,7 +596,7 @@ export default function AdminUsersPage() {
       setBulkSelectedIds([]);
       notifyEnterprisesChanged();
     } catch (err) {
-      setError(extractApiError(err, "Không thể thêm tài khoản vào doanh nghiệp."));
+      setError(extractApiError(err, "Không thể thêm tài khoản vào nhóm."));
     } finally {
       setBulkAssigning(false);
     }
@@ -609,10 +609,10 @@ export default function AdminUsersPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Quản trị người dùng &amp; Doanh nghiệp
+              Quản trị người dùng &amp; Nhóm
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              Phê duyệt tài khoản đăng ký mới, phân nhóm theo doanh nghiệp độc lập dữ liệu và quản lý vai trò hệ thống.
+              Phê duyệt tài khoản đăng ký mới, phân nhóm độc lập dữ liệu và quản lý vai trò hệ thống.
             </p>
           </div>
           {!forbidden && (
@@ -622,7 +622,7 @@ export default function AdminUsersPage() {
                 onClick={openCreateEnterpriseModal}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
               >
-                <Plus size={15} /> Tạo doanh nghiệp
+                <Plus size={15} /> Tạo nhóm
               </button>
               <button
                 type="button"
@@ -642,7 +642,7 @@ export default function AdminUsersPage() {
             <div>
               <p className="font-bold">Không có quyền truy cập</p>
               <p className="mt-1 text-amber-800">
-                Trang quản trị người dùng và doanh nghiệp chỉ dành cho tài khoản Quản trị viên (ADMIN).
+                Trang quản trị người dùng và nhóm chỉ dành cho tài khoản Quản trị viên (ADMIN).
               </p>
             </div>
           </div>
@@ -766,7 +766,7 @@ export default function AdminUsersPage() {
                     <Building2 size={20} />
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-slate-500">Doanh nghiệp</p>
+                    <p className="text-xs font-medium text-slate-500">Nhóm</p>
                     <p className="text-xl font-bold text-slate-900">{enterprises.length}</p>
                     <p className="text-[11px] text-slate-400">
                       {unassignedCount} chưa phân nhóm
@@ -877,7 +877,7 @@ export default function AdminUsersPage() {
             <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 shadow-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                  <Building2 size={14} className="text-emerald-600" /> Doanh nghiệp:
+                  <Building2 size={14} className="text-emerald-600" /> Nhóm:
                 </span>
                 <button
                   type="button"
@@ -917,7 +917,7 @@ export default function AdminUsersPage() {
                       : "bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
                   }`}
                 >
-                  Chưa phân doanh nghiệp ({unassignedCount})
+                  Chưa phân nhóm ({unassignedCount})
                 </button>
               </div>
 
@@ -942,7 +942,7 @@ export default function AdminUsersPage() {
                       onClick={() => openBulkAddModal(selectedEnterprise)}
                       className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
-                      <UserPlus size={13} /> Thêm tài khoản vào doanh nghiệp
+                      <UserPlus size={13} /> Thêm tài khoản vào nhóm
                     </button>
                     <button
                       type="button"
@@ -957,7 +957,7 @@ export default function AdminUsersPage() {
                         onClick={() => openDeleteEnterpriseModal(selectedEnterprise)}
                         className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
                       >
-                        <Trash2 size={13} /> Xóa doanh nghiệp
+                        <Trash2 size={13} /> Xóa nhóm
                       </button>
                     )}
                   </div>
@@ -974,7 +974,7 @@ export default function AdminUsersPage() {
                 />
                 <input
                   type="text"
-                  placeholder="Tìm theo tên, email, GitHub hoặc doanh nghiệp..."
+                  placeholder="Tìm theo tên, email, GitHub hoặc nhóm..."
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-emerald-500"
@@ -1013,7 +1013,7 @@ export default function AdminUsersPage() {
                   <tr>
                     <th className="px-4 py-3">Người dùng</th>
                     <th className="px-4 py-3">Email</th>
-                    <th className="px-4 py-3">Doanh nghiệp</th>
+                    <th className="px-4 py-3">Nhóm</th>
                     <th className="px-4 py-3">Vai trò</th>
                     <th className="px-4 py-3">Trạng thái</th>
                     <th className="px-4 py-3 text-right">Thao tác Admin</th>
@@ -1101,7 +1101,7 @@ export default function AdminUsersPage() {
                             {isPending || isRejected ? (
                               <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-500">
                                 <Building2 size={12} />
-                                {u.enterpriseName || "Chưa phân doanh nghiệp"}
+                                {u.enterpriseName || "Chưa phân nhóm"}
                               </span>
                             ) : (
                               <select
@@ -1114,7 +1114,7 @@ export default function AdminUsersPage() {
                                     : "border-amber-200 bg-amber-50/60 text-amber-800"
                                 }`}
                               >
-                                <option value="">Chưa phân doanh nghiệp</option>
+                                <option value="">Chưa phân nhóm</option>
                                 {enterprises.map((ent) => (
                                   <option key={ent.enterpriseId} value={String(ent.enterpriseId)}>
                                     {ent.name}
@@ -1317,14 +1317,14 @@ export default function AdminUsersPage() {
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Doanh nghiệp phân công
+                    Nhóm phân công
                   </label>
                   <select
                     value={approveEnterpriseId}
                     onChange={(e) => setApproveEnterpriseId(e.target.value)}
                     className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500"
                   >
-                    <option value="">Chưa phân doanh nghiệp</option>
+                    <option value="">Chưa phân nhóm</option>
                     {enterprises.map((ent) => (
                       <option key={ent.enterpriseId} value={String(ent.enterpriseId)}>
                         {ent.name}
@@ -1404,7 +1404,7 @@ export default function AdminUsersPage() {
                     rows={3}
                     value={rejectReason}
                     onChange={(e) => setRejectReason(e.target.value)}
-                    placeholder="Ví dụ: Email không thuộc danh sách nhân sự doanh nghiệp..."
+                    placeholder="Ví dụ: Email không thuộc danh sách nhân sự nhóm..."
                     className="w-full rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-rose-500"
                   />
                 </div>
@@ -1439,8 +1439,8 @@ export default function AdminUsersPage() {
                 <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
                   <Building2 size={18} className="text-emerald-600" />
                   {enterpriseModalMode === "create"
-                    ? "Tạo doanh nghiệp mới"
-                    : "Đổi tên doanh nghiệp"}
+                    ? "Tạo nhóm mới"
+                    : "Đổi tên nhóm"}
                 </h3>
                 <button
                   type="button"
@@ -1460,13 +1460,13 @@ export default function AdminUsersPage() {
               <form onSubmit={handleSaveEnterprise} className="mt-4 space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Tên doanh nghiệp
+                    Tên nhóm
                   </label>
                   <input
                     type="text"
                     required
                     autoFocus
-                    placeholder="Ví dụ: Doanh nghiệp A"
+                    placeholder="Ví dụ: Nhóm A"
                     value={enterpriseNameInput}
                     onChange={(e) => setEnterpriseNameInput(e.target.value)}
                     className="w-full rounded border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
@@ -1489,7 +1489,7 @@ export default function AdminUsersPage() {
                     {enterpriseSaving
                       ? "Đang lưu..."
                       : enterpriseModalMode === "create"
-                        ? "Tạo doanh nghiệp"
+                        ? "Tạo nhóm"
                         : "Lưu tên mới"}
                   </button>
                 </div>
@@ -1504,7 +1504,7 @@ export default function AdminUsersPage() {
             <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <AlertTriangle size={18} className="text-rose-600" /> Xóa doanh nghiệp
+                  <AlertTriangle size={18} className="text-rose-600" /> Xóa nhóm
                 </h3>
                 <button
                   type="button"
@@ -1520,14 +1520,14 @@ export default function AdminUsersPage() {
                   Bạn có chắc muốn xóa{" "}
                   <strong className="text-slate-900">{deleteEnterpriseTarget.name}</strong>? Các
                   tài khoản thành viên sẽ được chuyển sang trạng thái{" "}
-                  <strong>Chưa phân doanh nghiệp</strong> (không bị xóa tài khoản).
+                  <strong>Chưa phân nhóm</strong> (không bị xóa tài khoản).
                 </p>
 
                 {deleteEnterpriseTarget.repositoryCount > 0 && (
                   <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                    Doanh nghiệp này hiện có{" "}
+                    Nhóm này hiện có{" "}
                     <strong>{deleteEnterpriseTarget.repositoryCount} kho lưu trữ</strong>. Nếu chọn
-                    xóa bắt buộc, toàn bộ dữ liệu kho lưu trữ và tài liệu thuộc doanh nghiệp này sẽ
+                    xóa bắt buộc, toàn bộ dữ liệu kho lưu trữ và tài liệu thuộc nhóm này sẽ
                     bị xóa vĩnh viễn.
                   </div>
                 )}
@@ -1554,7 +1554,7 @@ export default function AdminUsersPage() {
                     onClick={() => void handleConfirmDeleteEnterprise(false)}
                     className="rounded bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
                   >
-                    {deletingEnterprise ? "Đang xóa..." : "Xóa doanh nghiệp"}
+                    {deletingEnterprise ? "Đang xóa..." : "Xóa nhóm"}
                   </button>
                 ) : (
                   <button
@@ -1582,7 +1582,7 @@ export default function AdminUsersPage() {
                     {addUsersEnterprise.name}
                   </h3>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Chọn các tài khoản cần gán hoặc chuyển sang doanh nghiệp này.
+                    Chọn các tài khoản cần gán hoặc chuyển sang nhóm này.
                   </p>
                 </div>
                 <button
@@ -1827,14 +1827,14 @@ export default function AdminUsersPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">
-                    Doanh nghiệp (Tùy chọn)
+                    Nhóm (Tùy chọn)
                   </label>
                   <select
                     value={createForm.enterpriseId}
                     onChange={(e) => setCreateForm({ ...createForm, enterpriseId: e.target.value })}
                     className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-emerald-500"
                   >
-                    <option value="">Chưa phân doanh nghiệp</option>
+                    <option value="">Chưa phân nhóm</option>
                     {enterprises.map((ent) => (
                       <option key={ent.enterpriseId} value={String(ent.enterpriseId)}>
                         {ent.name}
