@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Minus,
   Zap,
-  Database,
   Clock,
 } from "lucide-react";
 import {
@@ -629,46 +628,6 @@ function FloatingChatBotInner() {
                       ) : (
                         <div>
                           <MarkdownViewer content={m.content} />
-                          {isSqlAnswer && m.generatedSql && (
-                            <details
-                              style={{
-                                marginTop: 8,
-                                paddingTop: 6,
-                                borderTop: "1px dashed #e2e8f0",
-                                fontSize: 10.5,
-                                color: "#475569",
-                              }}
-                            >
-                              <summary
-                                style={{
-                                  cursor: "pointer",
-                                  fontWeight: 600,
-                                  color: "#047857",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 4,
-                                }}
-                              >
-                                <Database size={11} />
-                                <span>Truy vấn SQL chỉ đọc (Java thực thi nội bộ)</span>
-                              </summary>
-                              <pre
-                                style={{
-                                  marginTop: 6,
-                                  padding: "6px 8px",
-                                  borderRadius: 6,
-                                  backgroundColor: "#f1f5f9",
-                                  color: "#0f172a",
-                                  overflowX: "auto",
-                                  fontSize: 10,
-                                  whiteSpace: "pre-wrap",
-                                  wordBreak: "break-word",
-                                }}
-                              >
-                                {m.generatedSql}
-                              </pre>
-                            </details>
-                          )}
                           {m.citations && m.citations.length > 0 && (
                             <div
                               style={{
@@ -703,7 +662,7 @@ function FloatingChatBotInner() {
                               </div>
                             </div>
                           )}
-                          {(m.provider || isSqlAnswer) && (
+                          {!isSqlAnswer && m.provider && (
                             <div
                               style={{
                                 marginTop: 8,
@@ -717,12 +676,7 @@ function FloatingChatBotInner() {
                               }}
                             >
                               <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                {isSqlAnswer ? (
-                                  <>
-                                    <Database size={11} style={{ color: "#059669" }} />
-                                    <span>Text-to-SQL · Java Execution</span>
-                                  </>
-                                ) : m.provider === "gemini" ? (
+                                {m.provider === "gemini" ? (
                                   <>
                                     <Sparkles size={11} style={{ color: "#2563eb" }} />
                                     <span>Gemini API (Cloud)</span>
