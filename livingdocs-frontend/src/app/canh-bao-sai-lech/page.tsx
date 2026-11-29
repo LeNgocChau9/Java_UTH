@@ -40,6 +40,7 @@ import {
   FolderGit2,
 } from "lucide-react";
 import { apiClient } from "@/services/apiClient";
+import { useSession } from "@/hooks/useSession";
 import { repoService, RepoItem } from "@/services/repoService";
 import { healthReportService } from "@/services/healthReportService";
 import { codeDiffService } from "@/services/codeDiffService";
@@ -264,6 +265,8 @@ function computeSideBySideDiff(oldText: string, newText: string): AlignedDiffPai
 function CanhBaoSaiLechContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { roles } = useSession();
+  const canAcceptDraftDirectly = roles.some((r) => ["STAFF", "MANAGER", "TECH_LEAD", "ADMIN"].includes(r));
   const alertIdParam = searchParams.get("alertId");
   const repoIdParam = searchParams.get("repoId");
   const targetAlertId = alertIdParam ? Number(alertIdParam) : null;
@@ -874,12 +877,18 @@ function CanhBaoSaiLechContent() {
   const handleAcceptFix = async (alertItem: DriftAlertItem) => {
     setAcceptingId(alertItem.id);
     try {
-      await apiClient.patch(`/api/drift-alerts/${alertItem.id}`, {
-        action: "RESOLVE",
-        comment: "Người dùng chấp nhận đề xuất cập nhật tài liệu từ Trung tâm Cảnh báo",
-      });
-      await apiClient.post(`/api/drift-alerts/${alertItem.id}/auto-draft`);
-      const acceptRes = await apiClient.post(`/api/drift-alerts/${alertItem.id}/accept-draft`);
+      const draftRes = await apiClient.post(`/api/drift-alerts/${alertItem.id}/auto-draft`);
+      let finalVersionId = draftRes?.data?.versionId || alertItem.documentId || 1;
+
+      if (canAcceptDraftDirectly) {
+        const acceptRes = await apiClient.post(`/api/drift-alerts/${alertItem.id}/accept-draft`);
+        finalVersionId = acceptRes?.data?.versionId || finalVersionId;
+      } else {
+        await apiClient.patch(`/api/drift-alerts/${alertItem.id}`, {
+          action: "RESOLVE",
+          comment: "Developer đã tạo bản nháp từ đề xuất AI và đẩy vào hàng đợi duyệt",
+        });
+      }
 
       setAlerts((prev) =>
         prev.map((a) =>
@@ -887,7 +896,7 @@ function CanhBaoSaiLechContent() {
             ? {
                 ...a,
                 status: "RESOLVED",
-                draftVersionId: acceptRes?.data?.versionId || alertItem.documentId || 1,
+                draftVersionId: finalVersionId,
               }
             : a
         )
@@ -895,8 +904,10 @@ function CanhBaoSaiLechContent() {
 
       setSuccessToast({
         show: true,
-        title: "Đã chấp nhận đề xuất & Tạo bản nháp mới!",
-        message: `Đã áp dụng nội dung AI đề xuất vào bản nháp cho "${alertItem.docTitle}". Cảnh báo #${alertItem.id} đã được đánh dấu RESOLVED.`,
+        title: canAcceptDraftDirectly
+          ? "Đã chấp nhận đề xuất & Tạo bản nháp mới!"
+          : "Đã tạo bản nháp mới & Đẩy vào hàng đợi duyệt!",
+        message: `Đã áp dụng nội dung AI đề xuất cho "${alertItem.docTitle}". Cảnh báo #${alertItem.id} đã được đánh dấu RESOLVED.`,
       });
 
       setTimeout(() => {

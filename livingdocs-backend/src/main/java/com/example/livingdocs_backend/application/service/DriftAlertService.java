@@ -29,6 +29,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
@@ -484,19 +486,6 @@ public class DriftAlertService {
         };
 
         DocumentChangeAlertEntity saved = alertRepository.save(alert);
-        if (jpaDriftAlertRepository != null && saved.getRepositoryId() != null) {
-            try {
-                List<com.example.livingdocs_backend.infrastructure.persistence.entity.DriftAlertEntity> driftList =
-                        jpaDriftAlertRepository.findByRepoId(saved.getRepositoryId());
-                for (var da : driftList) {
-                    if (saved.getDocumentId() != null && saved.getDocumentId().equals(da.getDocumentId())) {
-                        da.setStatus(saved.getStatus());
-                        da.setResolvedAt(saved.getResolvedAt());
-                        jpaDriftAlertRepository.save(da);
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
         auditServicePort.recordSecurityAction(
                 actor.getUserId(),
                 auditAction,
@@ -504,6 +493,32 @@ public class DriftAlertService {
                 String.valueOf(saved.getAlertId()),
                 detail(saved, previousSeverity, request.getComment())
         );
+        if (jpaDriftAlertRepository != null && saved.getRepositoryId() != null) {
+            Runnable syncCiAlerts = () -> {
+                try {
+                    List<DriftAlertEntity> driftList = jpaDriftAlertRepository.findByRepoId(saved.getRepositoryId());
+                    for (var da : driftList) {
+                        if (saved.getDocumentId() != null && saved.getDocumentId().equals(da.getDocumentId())) {
+                            da.setStatus(saved.getStatus());
+                            da.setResolvedAt(saved.getResolvedAt());
+                            jpaDriftAlertRepository.save(da);
+                        }
+                    }
+                } catch (Exception ex) {
+                    log.warn("[DriftAlertService] Bỏ qua đồng bộ trạng thái sang drift_alerts: {}", ex.getMessage());
+                }
+            };
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        syncCiAlerts.run();
+                    }
+                });
+            } else {
+                syncCiAlerts.run();
+            }
+        }
         return toResponse(saved);
     }
 

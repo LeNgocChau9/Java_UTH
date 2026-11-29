@@ -507,19 +507,54 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         execQuietly("CREATE INDEX IF NOT EXISTS idx_pull_requests_repository_id ON pull_requests(repository_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_commits_repository_id ON commits(repository_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_doc_change_alerts_repo_status ON document_change_alerts(repository_id, status)");
+        execQuietly("""
+                CREATE TABLE IF NOT EXISTS drift_alerts (
+                    alert_id BIGSERIAL PRIMARY KEY,
+                    repo_id BIGINT NOT NULL,
+                    pr_number INTEGER,
+                    file_path VARCHAR(500) NOT NULL DEFAULT '',
+                    severity VARCHAR(50) NOT NULL DEFAULT 'MEDIUM',
+                    diff_snippet TEXT,
+                    status VARCHAR(50) NOT NULL DEFAULT 'OPEN',
+                    document_id BIGINT,
+                    method_name VARCHAR(255),
+                    change_type VARCHAR(100),
+                    draft_version_id BIGINT,
+                    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+                    resolved_at TIMESTAMPTZ
+                )
+                """);
         execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS document_id BIGINT");
         execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS method_name VARCHAR(255)");
         execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS change_type VARCHAR(100)");
         execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS draft_version_id BIGINT");
         execQuietly("ALTER TABLE IF EXISTS drift_alerts ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_drift_alerts_repo_id ON drift_alerts(repo_id)");
+        execQuietly("""
+                CREATE TABLE IF NOT EXISTS changelogs (
+                    id BIGSERIAL PRIMARY KEY,
+                    document_id BIGINT NOT NULL,
+                    version_id BIGINT,
+                    actor_id BIGINT,
+                    actor_role VARCHAR(50),
+                    change_summary TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """);
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_changelogs_document_id ON changelogs(document_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_doc_change_policies_workspace_id ON document_change_policies(workspace_id)");
         execQuietly("CREATE INDEX IF NOT EXISTS idx_manager_delegations_workspace_id ON manager_approval_delegations(workspace_id)");
 
-        // 5. Sync sequences after explicit seed IDs (prevents duplicate PK on first POST /api/admin/enterprises)
+        // 5. Sync sequences after explicit seed IDs (prevents duplicate PK on inserts)
         execQuietly("SELECT setval(pg_get_serial_sequence('workspaces', 'workspace_id'), COALESCE((SELECT MAX(workspace_id) FROM workspaces), 1), true)");
         execQuietly("SELECT setval(pg_get_serial_sequence('roles', 'role_id'), COALESCE((SELECT MAX(role_id) FROM roles), 1), true)");
         execQuietly("SELECT setval(pg_get_serial_sequence('users', 'user_id'), COALESCE((SELECT MAX(user_id) FROM users), 1), true)");
+        execQuietly("SELECT setval(pg_get_serial_sequence('document_versions', 'version_id'), COALESCE((SELECT MAX(version_id) FROM document_versions), 1), true)");
+        execQuietly("SELECT setval(pg_get_serial_sequence('reviews', 'review_id'), COALESCE((SELECT MAX(review_id) FROM reviews), 1), true)");
+        execQuietly("SELECT setval(pg_get_serial_sequence('changelogs', 'id'), COALESCE((SELECT MAX(id) FROM changelogs), 1), true)");
+        execQuietly("SELECT setval(pg_get_serial_sequence('audit_logs', 'log_id'), COALESCE((SELECT MAX(log_id) FROM audit_logs), 1), true)");
+        execQuietly("SELECT setval(pg_get_serial_sequence('document_change_alerts', 'alert_id'), COALESCE((SELECT MAX(alert_id) FROM document_change_alerts), 1), true)");
+        execQuietly("SELECT setval(pg_get_serial_sequence('drift_alerts', 'alert_id'), COALESCE((SELECT MAX(alert_id) FROM drift_alerts), 1), true)");
 
         // 6. Zero-breakage idempotent data backfills
         // Only backfill users.role_id & users.workspace_id where a workspace_members row already exists,
