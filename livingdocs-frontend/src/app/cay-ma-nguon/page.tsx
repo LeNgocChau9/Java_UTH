@@ -680,19 +680,6 @@ export default function SourceTreePage() {
     });
   }, [entities, filterType, searchQuery]);
 
-  // Thống kê nhanh
-  const stats = useMemo(() => {
-    const total = entities.length;
-    const classes = entities.filter((e) => e.entityType === "CLASS").length;
-    const methods = entities.filter((e) => e.entityType === "METHOD").length;
-    const constructors = entities.filter(
-      (e) => e.entityType === "CONSTRUCTOR"
-    ).length;
-    const documented = entities.filter((e) => e.docStatus === "DOCUMENTED").length;
-    const coverage = total > 0 ? Math.round((documented / total) * 1000) / 10 : 0;
-    return { total, classes, methods, constructors, documented, coverage };
-  }, [entities]);
-
   // Render đệ quy cây thư mục
   const renderTree = (nodes: FileTreeNode[], depth = 0) => {
     return (
@@ -959,26 +946,26 @@ export default function SourceTreePage() {
             {/* Thanh thông tin file + Bộ lọc (Cố định ở trên) */}
             <div className="border-b border-slate-200 bg-slate-50/60 p-4 shrink-0">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <FileCode size={18} className="text-emerald-600" />
-                    <span className="text-sm font-bold text-slate-900 break-all">
-                      {selectedFile || "Chưa chọn file mã nguồn"}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500 ">
-                    <span>Tổng số: <strong className="text-slate-700 ">{stats.total} phần tử</strong></span>
-                    <span>•</span>
-                    <span>Class: <strong className="text-emerald-600">{stats.classes}</strong></span>
-                    <span>•</span>
-                    <span>Method: <strong className="text-blue-600">{stats.methods}</strong></span>
-                    <span>•</span>
-                    <span>Constructor: <strong className="text-amber-600">{stats.constructors}</strong></span>
-                    <span>•</span>
-                    <span>Có Javadoc: <strong className="text-purple-600">{stats.documented}/{stats.total}</strong></span>
-                    <span>•</span>
-                    <span>Bao phủ: <strong className={stats.coverage >= 70 ? "text-emerald-600" : stats.coverage >= 50 ? "text-amber-600" : "text-rose-600"}>{stats.coverage}%</strong></span>
-                  </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileCode size={18} className="text-emerald-600 shrink-0" />
+                  <span className="text-sm font-bold text-slate-900 break-all">
+                    {selectedFile || "Chưa chọn file mã nguồn"}
+                  </span>
+                  {selectedFile && (
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(selectedFile)}
+                      title="Sao chép đường dẫn"
+                      aria-label="Sao chép đường dẫn"
+                      className="inline-flex items-center justify-center rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 transition cursor-pointer shrink-0"
+                    >
+                      {copiedSig === selectedFile ? (
+                        <Check size={14} className="text-emerald-600" />
+                      ) : (
+                        <Copy size={14} />
+                      )}
+                    </button>
+                  )}
                 </div>
 
                 {/* Nhóm Filter & Search */}
