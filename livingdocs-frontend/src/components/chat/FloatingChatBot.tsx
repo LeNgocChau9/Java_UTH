@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, Suspense } from "react";
+import { useState, useRef, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import axios from "axios";
 import {
@@ -9,8 +9,15 @@ import {
   RefreshCw,
   Minus,
   Zap,
+  Database,
+  Clock,
 } from "lucide-react";
-import { aiChatService, type ChatMessage } from "@/services/aiChatService";
+import {
+  aiChatService,
+  type ChatMessage,
+  type PersistedChatMessageDto,
+} from "@/services/aiChatService";
+import { ACCESS_TOKEN_KEY } from "@/services/apiClient";
 import { MarkdownViewer } from "@/components/shared/MarkdownViewer";
 
 const INITIAL_MESSAGE: ChatMessage = {
@@ -18,21 +25,55 @@ const INITIAL_MESSAGE: ChatMessage = {
   role: "assistant",
   content:
     "Xin chào! Tôi là **ZAZA AI** của LivingDocs.\n\n" +
-    "Tôi có thể hỗ trợ giải đáp mọi thắc mắc về:\n" +
-    "- **Workspace:** Soạn thảo, nạp & xuất Word (`.docx`), đối chiếu Template chuẩn.\n" +
-    "- **Khoảng trống tài liệu:** Tìm Class/Method chưa có tài liệu và tự động bổ sung.\n" +
-    "- **Cây mã nguồn:** Bóc tách AST các thực thể mã nguồn.\n" +
-    "- **Cảnh báo sai lệch (Drift):** Kiểm tra code thay đổi so với tài liệu hiện hành.\n\n" +
+    "Tôi xử lý yêu cầu qua hàng đợi bất đồng bộ và hỗ trợ truy vấn dữ liệu thật an toàn (Text-to-SQL chỉ đọc schema, Java tự thực thi):\n" +
+    "- **Thống kê dữ liệu thật:** Đếm tài liệu, cảnh báo sai lệch, kho lưu trữ theo ngữ cảnh của bạn.\n" +
+    "- **Workspace & Template:** Soạn thảo, nạp & xuất Word (`.docx`), đối chiếu chuẩn.\n" +
+    "- **Cây mã nguồn & Drift:** Bóc tách AST và kiểm tra code thay đổi so với tài liệu.\n\n" +
     "Bạn cần hỗ trợ điều gì hôm nay?",
-  timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+  timestamp: "",
 };
 
 const SUGGESTIONS = [
+  "Có bao nhiêu tài liệu trong kho lưu trữ hiện tại?",
+  "Liệt kê các cảnh báo sai lệch (Drift) đang mở",
   "Workspace & Xuất Word hoạt động ra sao?",
-  "Cách đối chiếu tài liệu theo Template?",
-  "Phát hiện Khoảng trống tài liệu ở đâu?",
   "Cảnh báo sai lệch (Drift) là gì?",
 ];
+
+function formatTime(iso?: string): string {
+  if (!iso) {
+    return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function mapPersistedMessage(dto: PersistedChatMessageDto): ChatMessage {
+  const normalizedRole = dto.role?.toLowerCase();
+  const role: ChatMessage["role"] =
+    normalizedRole === "user"
+      ? "user"
+      : normalizedRole === "system"
+      ? "system"
+      : "assistant";
+  return {
+    id: `db-${dto.messageId}`,
+    messageId: dto.messageId,
+    conversationId: dto.conversationId,
+    role,
+    content: dto.content,
+    queryMode: dto.queryMode ?? null,
+    generatedSql: dto.generatedSql ?? null,
+    provider: dto.provider ?? undefined,
+    model: dto.model ?? undefined,
+    status: dto.status ?? null,
+    errorMessage: dto.errorMessage ?? null,
+    timestamp: formatTime(dto.createdAt),
+  };
+}
 
 export function FloatingChatBot() {
   return (
@@ -45,15 +86,83 @@ export function FloatingChatBot() {
 function FloatingChatBotInner() {
   const searchParams = useSearchParams();
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_MESSAGE]);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    { ...INITIAL_MESSAGE, timestamp: formatTime() },
+  ]);
+  const [conversationId, setConversationId] = useState<number | null>(null);
+  const [pendingQueueCount, setPendingQueueCount] = useState(0);
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const conversationIdRef = useRef<number | null>(null);
+  const isOpenRef = useRef(false);
 
-  // Auto scroll to bottom
+  conversationIdRef.current = conversationId;
+  isOpenRef.current = isOpen;
+
+  const resolveActiveContext = useCallback(() => {
+    const paramRepo = searchParams?.get("repositoryId") || searchParams?.get("repoId");
+    const paramDoc = searchParams?.get("docId") || searchParams?.get("id");
+    let activeRepoId: number | undefined = paramRepo ? parseInt(paramRepo, 10) : undefined;
+    const activeDocId: number | undefined = paramDoc ? parseInt(paramDoc, 10) : undefined;
+
+    if (!activeRepoId && typeof window !== "undefined") {
+      const stored =
+        localStorage.getItem("livingdocs_selected_repo_id") ||
+        localStorage.getItem("selected_repository_id");
+      if (stored) {
+        const parsed = parseInt(stored, 10);
+        if (!Number.isNaN(parsed)) {
+          activeRepoId = parsed;
+        }
+      }
+    }
+
+    if (activeRepoId !== undefined && Number.isNaN(activeRepoId)) {
+      activeRepoId = undefined;
+    }
+    return {
+      repositoryId: activeRepoId,
+      docId: activeDocId !== undefined && !Number.isNaN(activeDocId) ? activeDocId : undefined,
+    };
+  }, [searchParams]);
+
+  const loadHistory = useCallback(
+    async (explicitConversationId?: number | null) => {
+      if (typeof window === "undefined" || !localStorage.getItem(ACCESS_TOKEN_KEY)) {
+        return;
+      }
+      try {
+        const { repositoryId } = resolveActiveContext();
+        const targetConvId =
+          explicitConversationId !== undefined
+            ? explicitConversationId
+            : conversationIdRef.current;
+        const res = await aiChatService.getHistory({
+          conversationId: targetConvId,
+          repositoryId,
+          limit: 50,
+        });
+        if (res.conversationId != null) {
+          setConversationId(res.conversationId);
+        }
+        setPendingQueueCount(Number(res.pendingQueueCount ?? 0));
+        if (Array.isArray(res.messages) && res.messages.length > 0) {
+          setMessages(res.messages.map(mapPersistedMessage));
+        } else {
+          setMessages([{ ...INITIAL_MESSAGE, timestamp: formatTime() }]);
+        }
+      } catch {
+        // Keep current messages intact if history fetch temporarily fails
+      }
+    },
+    [resolveActiveContext]
+  );
+
+  // Auto scroll to bottom & clear unread count when opened
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
@@ -66,64 +175,143 @@ function FloatingChatBotInner() {
     }
   }, [isOpen, messages]);
 
-  // Send message handler
-  const handleSend = async (textToSend?: string) => {
-    const text = (textToSend || input).trim();
-    if (!text || loading) return;
+  // Reload persisted chat history from DB when reopened
+  useEffect(() => {
+    if (isOpen) {
+      void loadHistory();
+    }
+  }, [isOpen, loadHistory]);
 
-    const userMsg: ChatMessage = {
+  // Allow Notification Bell in AppShell to open ZAZA AI directly to a conversation
+  useEffect(() => {
+    const onOpenChat = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversationId?: number | null }>).detail;
+      setIsOpen(true);
+      if (detail?.conversationId != null) {
+        setConversationId(detail.conversationId);
+        void loadHistory(detail.conversationId);
+      } else {
+        void loadHistory();
+      }
+    };
+    window.addEventListener("livingdocs:open_zaza_chat", onOpenChat);
+    return () => {
+      window.removeEventListener("livingdocs:open_zaza_chat", onOpenChat);
+    };
+  }, [loadHistory]);
+
+  // Real-time SSE listener for async chat replies + polling fallback when SSE drops or queue is pending
+  useEffect(() => {
+    if (typeof window === "undefined" || !localStorage.getItem(ACCESS_TOKEN_KEY)) {
+      return;
+    }
+
+    let eventSource: EventSource | null = null;
+    try {
+      eventSource = new EventSource("/api/notifications/stream");
+      eventSource.addEventListener("chat-reply", (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data || "{}") as {
+            conversationId?: number;
+            message?: PersistedChatMessageDto;
+          };
+          if (
+            payload.conversationId != null &&
+            conversationIdRef.current != null &&
+            payload.conversationId !== conversationIdRef.current
+          ) {
+            return;
+          }
+          if (payload.conversationId != null && conversationIdRef.current == null) {
+            setConversationId(payload.conversationId);
+          }
+          if (payload.message && payload.message.messageId != null) {
+            const incoming = mapPersistedMessage(payload.message);
+            setMessages((prev) => {
+              const filtered = prev.filter((m) => m.id !== "init-1");
+              if (filtered.some((m) => m.messageId === incoming.messageId)) {
+                return filtered;
+              }
+              return [...filtered, incoming];
+            });
+            setPendingQueueCount((c) => Math.max(0, c - 1));
+          } else {
+            void loadHistory(payload.conversationId);
+          }
+          if (!isOpenRef.current) {
+            setUnreadCount((c) => c + 1);
+          }
+        } catch {
+          void loadHistory();
+        }
+      });
+      eventSource.onerror = () => {
+        eventSource?.close();
+      };
+    } catch {
+      // Fallback cleanly to polling below
+    }
+
+    const pollInterval = setInterval(() => {
+      if (pendingQueueCount > 0 || isOpenRef.current) {
+        void loadHistory();
+      }
+    }, 3500);
+
+    return () => {
+      clearInterval(pollInterval);
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [loadHistory, pendingQueueCount]);
+
+  // Enqueue message asynchronously into PostgreSQL MQ
+  const handleSend = async (textToSend?: string) => {
+    const text = (textToSend ?? input).trim();
+    if (!text || sending) return;
+
+    const optimisticUserMsg: ChatMessage = {
       id: "u-" + Date.now(),
       role: "user",
       content: text,
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      timestamp: formatTime(),
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => [...prev.filter((m) => m.id !== "init-1"), optimisticUserMsg]);
     setInput("");
-    setLoading(true);
+    setSending(true);
 
     try {
-      // Lan truyền ngữ cảnh repositoryId và docId hiện tại xuống Backend RAG (R8)
-      const paramRepo = searchParams?.get("repositoryId") || searchParams?.get("repoId");
-      const paramDoc = searchParams?.get("docId") || searchParams?.get("id");
-      let activeRepoId: number | undefined = paramRepo ? parseInt(paramRepo, 10) : undefined;
-      const activeDocId: number | undefined = paramDoc ? parseInt(paramDoc, 10) : undefined;
+      const { repositoryId: activeRepoId, docId: activeDocId } = resolveActiveContext();
 
-      if (!activeRepoId && typeof window !== "undefined") {
-        const stored = localStorage.getItem("livingdocs_selected_repo_id") || localStorage.getItem("selected_repository_id");
-        if (stored) {
-          activeRepoId = parseInt(stored, 10);
-        }
-      }
-
-      const res = await aiChatService.sendMessage(text, messages, {
+      const res = await aiChatService.enqueueMessage({
+        message: text,
+        conversationId: conversationIdRef.current,
         repositoryId: activeRepoId,
         docId: activeDocId,
       });
 
-      const botMsg: ChatMessage = {
-        id: "b-" + Date.now(),
-        role: "assistant",
-        content: res.reply,
-        provider: res.provider,
-        model: res.model,
-        citations: res.citations,
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      };
-
-      setMessages((prev) => [...prev, botMsg]);
-      if (!isOpen) {
-        setUnreadCount((c) => c + 1);
+      if (res.conversationId != null) {
+        setConversationId(res.conversationId);
       }
+      setPendingQueueCount((c) => c + 1);
     } catch (caught) {
       let replyText =
         "Xin lỗi bạn, kết nối tới dịch vụ AI tạm thời bị gián đoạn. Bạn vui lòng thử lại sau giây lát hoặc kiểm tra kết nối mạng nhé!";
-      if (axios.isAxiosError(caught) && caught.response?.status === 403) {
-        const backendMsg = (caught.response.data as { message?: string } | undefined)?.message;
-        replyText =
-          typeof backendMsg === "string" && backendMsg.trim()
-            ? backendMsg
-            : "Bạn không có quyền truy cập ngữ cảnh tài liệu hoặc kho lưu trữ thuộc doanh nghiệp khác.";
+      if (axios.isAxiosError(caught)) {
+        const backendMsg = (caught.response?.data as { message?: string } | undefined)?.message;
+        if (caught.response?.status === 403) {
+          replyText =
+            typeof backendMsg === "string" && backendMsg.trim()
+              ? backendMsg
+              : "Bạn không có quyền truy cập ngữ cảnh tài liệu hoặc kho lưu trữ thuộc doanh nghiệp khác.";
+        } else if (caught.response?.status === 400 || caught.response?.status === 401) {
+          replyText =
+            typeof backendMsg === "string" && backendMsg.trim()
+              ? backendMsg
+              : "Yêu cầu không hợp lệ hoặc phiên đăng nhập đã hết hạn.";
+        }
       }
       const errorMsg: ChatMessage = {
         id: "err-" + Date.now(),
@@ -131,29 +319,33 @@ function FloatingChatBotInner() {
         content: replyText,
         provider: "fallback",
         model: "Offline Fallback",
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        timestamp: formatTime(),
       };
       setMessages((prev) => [...prev, errorMsg]);
     } finally {
-      setLoading(false);
+      setSending(false);
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
 
-  const handleReset = () => {
-    setMessages([
-      {
-        ...INITIAL_MESSAGE,
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      },
-    ]);
+  const handleReset = async () => {
+    try {
+      await aiChatService.clearHistory(conversationIdRef.current);
+    } catch {
+      // Reset local view even if server had no conversation yet
+    }
+    setConversationId(null);
+    setPendingQueueCount(0);
+    setMessages([{ ...INITIAL_MESSAGE, timestamp: formatTime() }]);
   };
+
+  const isProcessing = sending || pendingQueueCount > 0;
 
   return (
     <>
@@ -307,6 +499,9 @@ function FloatingChatBotInner() {
                   <div style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.2 }}>
                     ZAZA AI
                   </div>
+                  <div style={{ fontSize: 10, opacity: 0.85 }}>
+                    Async Queue · Text-to-SQL bảo mật
+                  </div>
                 </div>
               </div>
 
@@ -314,8 +509,8 @@ function FloatingChatBotInner() {
               <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <button
                   type="button"
-                  onClick={handleReset}
-                  title="Làm mới đoạn hội thoại"
+                  onClick={() => void handleReset()}
+                  title="Làm mới & xóa lịch sử hội thoại"
                   style={{
                     border: "none",
                     background: "rgba(255, 255, 255, 0.15)",
@@ -363,6 +558,8 @@ function FloatingChatBotInner() {
             >
               {messages.map((m) => {
                 const isUser = m.role === "user";
+                const isSqlAnswer =
+                  m.queryMode === "TEXT_TO_SQL" || m.queryMode === "SQL_QUERY";
                 return (
                   <div
                     key={m.id}
@@ -393,6 +590,46 @@ function FloatingChatBotInner() {
                       ) : (
                         <div>
                           <MarkdownViewer content={m.content} />
+                          {isSqlAnswer && m.generatedSql && (
+                            <details
+                              style={{
+                                marginTop: 8,
+                                paddingTop: 6,
+                                borderTop: "1px dashed #e2e8f0",
+                                fontSize: 10.5,
+                                color: "#475569",
+                              }}
+                            >
+                              <summary
+                                style={{
+                                  cursor: "pointer",
+                                  fontWeight: 600,
+                                  color: "#047857",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                }}
+                              >
+                                <Database size={11} />
+                                <span>Truy vấn SQL chỉ đọc (Java thực thi nội bộ)</span>
+                              </summary>
+                              <pre
+                                style={{
+                                  marginTop: 6,
+                                  padding: "6px 8px",
+                                  borderRadius: 6,
+                                  backgroundColor: "#f1f5f9",
+                                  color: "#0f172a",
+                                  overflowX: "auto",
+                                  fontSize: 10,
+                                  whiteSpace: "pre-wrap",
+                                  wordBreak: "break-word",
+                                }}
+                              >
+                                {m.generatedSql}
+                              </pre>
+                            </details>
+                          )}
                           {m.citations && m.citations.length > 0 && (
                             <div
                               style={{
@@ -427,7 +664,7 @@ function FloatingChatBotInner() {
                               </div>
                             </div>
                           )}
-                          {m.provider && (
+                          {(m.provider || isSqlAnswer) && (
                             <div
                               style={{
                                 marginTop: 8,
@@ -441,7 +678,12 @@ function FloatingChatBotInner() {
                               }}
                             >
                               <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                {m.provider === "gemini" ? (
+                                {isSqlAnswer ? (
+                                  <>
+                                    <Database size={11} style={{ color: "#059669" }} />
+                                    <span>Text-to-SQL · Java Execution</span>
+                                  </>
+                                ) : m.provider === "gemini" ? (
                                   <>
                                     <Sparkles size={11} style={{ color: "#2563eb" }} />
                                     <span>Gemini API (Cloud)</span>
@@ -465,8 +707,8 @@ function FloatingChatBotInner() {
                 );
               })}
 
-              {/* Typing indicator */}
-              {loading && (
+              {/* Async Queue / Typing indicator */}
+              {isProcessing && (
                 <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 8px" }}>
                   <div
                     style={{
@@ -487,14 +729,26 @@ function FloatingChatBotInner() {
                       style={{ width: "100%", height: "100%", objectFit: "contain" }}
                     />
                   </div>
-                  <span style={{ fontSize: 11, color: "#64748b", fontStyle: "italic" }}>
-                    ZAZA AI đang suy nghĩ...
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: "#64748b",
+                      fontStyle: "italic",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                    }}
+                  >
+                    <Clock size={11} />
+                    {sending
+                      ? "Đang đẩy tin nhắn vào hàng đợi..."
+                      : `Đang xử lý tuần tự trong hàng đợi (${pendingQueueCount})...`}
                   </span>
                 </div>
               )}
 
               {/* Initial Suggestions */}
-              {messages.length === 1 && !loading && (
+              {messages.length === 1 && messages[0].id === "init-1" && !isProcessing && (
                 <div style={{ marginTop: 8 }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 6 }}>
                     Gợi ý câu hỏi nhanh:
@@ -504,7 +758,7 @@ function FloatingChatBotInner() {
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => handleSend(s)}
+                        onClick={() => void handleSend(s)}
                         style={{
                           textAlign: "left",
                           padding: "6px 10px",
@@ -565,7 +819,7 @@ function FloatingChatBotInner() {
                   onKeyDown={handleKeyDown}
                   placeholder="Hỏi ZAZA AI (Enter để gửi)..."
                   rows={1}
-                  disabled={loading}
+                  disabled={sending}
                   style={{
                     flex: 1,
                     border: "none",
@@ -580,18 +834,18 @@ function FloatingChatBotInner() {
                 />
                 <button
                   type="button"
-                  onClick={() => handleSend()}
-                  disabled={!input.trim() || loading}
+                  onClick={() => void handleSend()}
+                  disabled={!input.trim() || sending}
                   style={{
                     border: "none",
-                    backgroundColor: input.trim() && !loading ? "#059669" : "#cbd5e1",
+                    backgroundColor: input.trim() && !sending ? "#059669" : "#cbd5e1",
                     color: "#ffffff",
                     borderRadius: 8,
                     width: 28,
                     height: 28,
                     display: "grid",
                     placeItems: "center",
-                    cursor: input.trim() && !loading ? "pointer" : "not-allowed",
+                    cursor: input.trim() && !sending ? "pointer" : "not-allowed",
                     transition: "background-color 0.15s ease",
                     flexShrink: 0,
                   }}

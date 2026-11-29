@@ -20,7 +20,7 @@ public class SseNotificationService {
 
     private static final Long EMITTER_TIMEOUT = 30 * 60 * 1000L; // 30 phút
 
-    private record ScopedEmitter(SseEmitter emitter, Long workspaceId, boolean globalAdmin) {}
+    private record ScopedEmitter(SseEmitter emitter, Long userId, Long workspaceId, boolean globalAdmin) {}
 
     private final List<ScopedEmitter> emitters = new CopyOnWriteArrayList<>();
 
@@ -29,14 +29,18 @@ public class SseNotificationService {
         if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserPrincipal principal) {
             Long effectiveWs = principal.getEffectiveWorkspaceId();
             boolean globalAdmin = principal.isAdmin() && effectiveWs == null;
-            return createEmitter(effectiveWs, globalAdmin);
+            return subscribeUser(principal.getUserId(), effectiveWs, globalAdmin);
         }
-        return createEmitter(null, false);
+        return subscribeUser(null, null, false);
     }
 
     public SseEmitter createEmitter(Long workspaceId, boolean globalAdmin) {
+        return subscribeUser(currentUserIdOrNull(), workspaceId, globalAdmin);
+    }
+
+    public SseEmitter subscribeUser(Long userId, Long workspaceId, boolean globalAdmin) {
         SseEmitter emitter = new SseEmitter(EMITTER_TIMEOUT);
-        ScopedEmitter scoped = new ScopedEmitter(emitter, workspaceId, globalAdmin);
+        ScopedEmitter scoped = new ScopedEmitter(emitter, userId, workspaceId, globalAdmin);
 
         emitter.onCompletion(() -> {
             emitters.remove(scoped);
@@ -84,17 +88,22 @@ public class SseNotificationService {
     public void broadcastDriftAlert(Long alertWorkspaceId, Object data) {
         log.info("[SSE Broadcast] Phát thông báo drift (workspaceId={}) trong tổng {} client kết nối...",
                 alertWorkspaceId, emitters.size());
+        sendToWorkspace(alertWorkspaceId, "drift-alert", data);
+    }
+
+    public void sendToUser(Long userId, String eventName, Object data) {
+        if (userId == null || eventName == null || eventName.isBlank()) {
+            return;
+        }
         List<ScopedEmitter> deadEmitters = new CopyOnWriteArrayList<>();
 
         for (ScopedEmitter scoped : emitters) {
-            boolean allowed = scoped.globalAdmin()
-                    || (alertWorkspaceId != null && Objects.equals(scoped.workspaceId(), alertWorkspaceId));
-            if (!allowed) {
+            if (!Objects.equals(scoped.userId(), userId)) {
                 continue;
             }
             try {
                 scoped.emitter().send(SseEmitter.event()
-                        .name("drift-alert")
+                        .name(eventName)
                         .data(data, MediaType.APPLICATION_JSON));
             } catch (Exception e) {
                 deadEmitters.add(scoped);
@@ -102,5 +111,37 @@ public class SseNotificationService {
         }
 
         emitters.removeAll(deadEmitters);
+    }
+
+    public void sendToWorkspace(Long workspaceId, String eventName, Object data) {
+        if (eventName == null || eventName.isBlank()) {
+            return;
+        }
+        List<ScopedEmitter> deadEmitters = new CopyOnWriteArrayList<>();
+
+        for (ScopedEmitter scoped : emitters) {
+            boolean allowed = scoped.globalAdmin()
+                    || (workspaceId != null && Objects.equals(scoped.workspaceId(), workspaceId));
+            if (!allowed) {
+                continue;
+            }
+            try {
+                scoped.emitter().send(SseEmitter.event()
+                        .name(eventName)
+                        .data(data, MediaType.APPLICATION_JSON));
+            } catch (Exception e) {
+                deadEmitters.add(scoped);
+            }
+        }
+
+        emitters.removeAll(deadEmitters);
+    }
+
+    private Long currentUserIdOrNull() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserPrincipal principal) {
+            return principal.getUserId();
+        }
+        return null;
     }
 }

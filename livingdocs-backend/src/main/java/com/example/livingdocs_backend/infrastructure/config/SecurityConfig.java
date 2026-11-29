@@ -78,6 +78,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/webhooks/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/ci/drift-scan").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/ai/chat").permitAll()
+                .requestMatchers("/api/v1/ai/chat/messages", "/api/v1/ai/chat/history").authenticated()
+                .requestMatchers("/api/notifications/**").authenticated()
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

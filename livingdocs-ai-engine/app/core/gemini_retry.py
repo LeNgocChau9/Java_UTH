@@ -689,6 +689,7 @@ def execute_with_gemini_retry(
     backoff_factor: float = 2.0,
     fallback_models: Optional[List[str]] = None,
     action_name: str = "Gọi Gemini API",
+    allow_key_rotation: bool = True,
 ) -> T:
     """
     Hàm thực thi có cơ chế Retry Full Jitter, tự động xoay key và kiểm soát Quota.
@@ -701,6 +702,7 @@ def execute_with_gemini_retry(
         backoff_factor=backoff_factor,
         fallback_models=fallback_models,
         action_name=action_name,
+        allow_key_rotation=allow_key_rotation,
     )
     def _invoker():
         return action()

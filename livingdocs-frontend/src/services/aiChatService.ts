@@ -2,10 +2,16 @@ import { apiClient } from "./apiClient";
 
 export interface ChatMessage {
   id: string;
+  messageId?: number;
+  conversationId?: number;
   role: "user" | "assistant" | "system";
   content: string;
-  provider?: "gemini" | "ollama" | "fallback";
+  queryMode?: string | null;
+  generatedSql?: string | null;
+  provider?: "gemini" | "ollama" | "fallback" | string;
   model?: string;
+  status?: string | null;
+  errorMessage?: string | null;
   citations?: string[];
   timestamp: string;
 }
@@ -21,6 +27,48 @@ export interface ChatResponseDto {
 export interface ChatContextDto {
   repositoryId?: number;
   docId?: number;
+}
+
+export interface ChatMessageEnqueueRequest {
+  message: string;
+  conversationId?: number | null;
+  repositoryId?: number | null;
+  docId?: number | null;
+}
+
+export interface ChatEnqueueResponse {
+  queueId: number;
+  conversationId: number;
+  userMessageId: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface PersistedChatMessageDto {
+  messageId: number;
+  conversationId?: number;
+  role: string;
+  content: string;
+  queryMode?: string | null;
+  generatedSql?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  status?: string | null;
+  errorMessage?: string | null;
+  createdAt?: string;
+}
+
+export interface ChatHistoryResponse {
+  conversationId: number | null;
+  repositoryId: number | null;
+  pendingQueueCount: number;
+  messages: PersistedChatMessageDto[];
+}
+
+export interface ChatHistoryQueryParams {
+  conversationId?: number | null;
+  repositoryId?: number | null;
+  limit?: number;
 }
 
 export const aiChatService = {
@@ -40,6 +88,57 @@ export const aiChatService = {
       repositoryId: context?.repositoryId,
       docId: context?.docId,
     });
+    return res.data;
+  },
+
+  async enqueueMessage(
+    payload: ChatMessageEnqueueRequest
+  ): Promise<ChatEnqueueResponse> {
+    const res = await apiClient.post<ChatEnqueueResponse>(
+      "/api/v1/ai/chat/messages",
+      {
+        message: payload.message,
+        conversationId: payload.conversationId ?? undefined,
+        repositoryId: payload.repositoryId ?? undefined,
+        docId: payload.docId ?? undefined,
+      }
+    );
+    return res.data;
+  },
+
+  async getHistory(
+    params?: ChatHistoryQueryParams
+  ): Promise<ChatHistoryResponse> {
+    const query: Record<string, number> = {};
+    if (params?.conversationId != null) {
+      query.conversationId = params.conversationId;
+    }
+    if (params?.repositoryId != null) {
+      query.repositoryId = params.repositoryId;
+    }
+    if (params?.limit != null) {
+      query.limit = params.limit;
+    }
+    const res = await apiClient.get<ChatHistoryResponse>(
+      "/api/v1/ai/chat/history",
+      { params: query }
+    );
+    return res.data;
+  },
+
+  async clearHistory(
+    conversationIdOrOpts?: number | { conversationId?: number | null } | null
+  ): Promise<{ status?: string; deletedCount?: number } | null> {
+    const conversationId =
+      typeof conversationIdOrOpts === "number"
+        ? conversationIdOrOpts
+        : conversationIdOrOpts?.conversationId;
+    const params =
+      conversationId != null ? { conversationId } : undefined;
+    const res = await apiClient.delete<{ status?: string; deletedCount?: number } | null>(
+      "/api/v1/ai/chat/history",
+      { params }
+    );
     return res.data;
   },
 };

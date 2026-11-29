@@ -187,7 +187,23 @@ public class AiRuntimeConfigService {
         if (payload == null) {
             return;
         }
-        AiSettingDto settings = getRawSettings();
+        applySettingsToPayload(payload, getRawSettings());
+    }
+
+    /**
+     * Lan truyền runtime settings theo workspaceId tường minh (dùng cho background worker không có SecurityContext).
+     */
+    public void applyRuntimeSettingsForWorkspace(Map<String, Object> payload, Long workspaceId) {
+        if (payload == null) {
+            return;
+        }
+        applySettingsToPayload(payload, getRawSettingsForWorkspace(workspaceId));
+    }
+
+    public static void applySettingsToPayload(Map<String, Object> payload, AiSettingDto settings) {
+        if (payload == null || settings == null) {
+            return;
+        }
         if (StringUtils.hasText(settings.cloudProvider()) && !payload.containsKey("cloudProvider")) {
             payload.put("cloudProvider", settings.cloudProvider());
         }

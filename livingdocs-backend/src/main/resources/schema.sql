@@ -959,5 +959,158 @@ SELECT setval(pg_get_serial_sequence('public.roles', 'role_id'), COALESCE((SELEC
 SELECT setval(pg_get_serial_sequence('public.users', 'user_id'), COALESCE((SELECT MAX(user_id) FROM public.users), 1), true);
 SELECT setval(pg_get_serial_sequence('public.workspaces', 'workspace_id'), COALESCE((SELECT MAX(workspace_id) FROM public.workspaces), 1), true);
 
+-- 9. ZAZA AI Chat Conversations, Messages, Async Queue & In-App Notifications
+CREATE TABLE IF NOT EXISTS public.chat_conversations
+(
+    conversation_id bigserial NOT NULL,
+    user_id bigint NOT NULL,
+    workspace_id bigint,
+    repository_id bigint,
+    title character varying(255) COLLATE pg_catalog."default",
+    created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chat_conversations_pkey PRIMARY KEY (conversation_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.chat_messages
+(
+    message_id bigserial NOT NULL,
+    conversation_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    role character varying(20) COLLATE pg_catalog."default" NOT NULL,
+    content text COLLATE pg_catalog."default" NOT NULL,
+    query_mode character varying(30) COLLATE pg_catalog."default",
+    generated_sql text COLLATE pg_catalog."default",
+    provider character varying(50) COLLATE pg_catalog."default",
+    model character varying(100) COLLATE pg_catalog."default",
+    status character varying(30) COLLATE pg_catalog."default" NOT NULL DEFAULT 'COMPLETED'::character varying,
+    error_message text COLLATE pg_catalog."default",
+    created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chat_messages_pkey PRIMARY KEY (message_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.chat_message_queue
+(
+    queue_id bigserial NOT NULL,
+    conversation_id bigint NOT NULL,
+    user_message_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    workspace_id bigint,
+    repository_id bigint,
+    doc_id bigint,
+    payload_json text COLLATE pg_catalog."default" NOT NULL DEFAULT '{}'::text,
+    status character varying(30) COLLATE pg_catalog."default" NOT NULL DEFAULT 'QUEUED'::character varying,
+    attempts integer NOT NULL DEFAULT 0,
+    max_attempts integer NOT NULL DEFAULT 3,
+    last_error text COLLATE pg_catalog."default",
+    locked_at timestamp with time zone,
+    next_retry_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chat_message_queue_pkey PRIMARY KEY (queue_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.notifications
+(
+    notification_id bigserial NOT NULL,
+    user_id bigint NOT NULL,
+    workspace_id bigint,
+    type character varying(50) COLLATE pg_catalog."default" NOT NULL,
+    title character varying(255) COLLATE pg_catalog."default" NOT NULL,
+    message text COLLATE pg_catalog."default" NOT NULL,
+    reference_type character varying(50) COLLATE pg_catalog."default",
+    reference_id bigint,
+    is_read boolean NOT NULL DEFAULT false,
+    created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT notifications_pkey PRIMARY KEY (notification_id)
+);
+
+ALTER TABLE IF EXISTS public.chat_conversations
+    ADD CONSTRAINT fk_chat_conversations_user FOREIGN KEY (user_id)
+    REFERENCES public.users (user_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_conversations
+    ADD CONSTRAINT fk_chat_conversations_workspace FOREIGN KEY (workspace_id)
+    REFERENCES public.workspaces (workspace_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_conversations
+    ADD CONSTRAINT fk_chat_conversations_repository FOREIGN KEY (repository_id)
+    REFERENCES public.repositories (repository_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_messages
+    ADD CONSTRAINT fk_chat_messages_conversation FOREIGN KEY (conversation_id)
+    REFERENCES public.chat_conversations (conversation_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_messages
+    ADD CONSTRAINT fk_chat_messages_user FOREIGN KEY (user_id)
+    REFERENCES public.users (user_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_message_queue
+    ADD CONSTRAINT fk_chat_queue_conversation FOREIGN KEY (conversation_id)
+    REFERENCES public.chat_conversations (conversation_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_message_queue
+    ADD CONSTRAINT fk_chat_queue_user_message FOREIGN KEY (user_message_id)
+    REFERENCES public.chat_messages (message_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_message_queue
+    ADD CONSTRAINT fk_chat_queue_user FOREIGN KEY (user_id)
+    REFERENCES public.users (user_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_message_queue
+    ADD CONSTRAINT fk_chat_queue_workspace FOREIGN KEY (workspace_id)
+    REFERENCES public.workspaces (workspace_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_message_queue
+    ADD CONSTRAINT fk_chat_queue_repository FOREIGN KEY (repository_id)
+    REFERENCES public.repositories (repository_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.chat_message_queue
+    ADD CONSTRAINT fk_chat_queue_doc FOREIGN KEY (doc_id)
+    REFERENCES public.documents (doc_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.notifications
+    ADD CONSTRAINT fk_notifications_user FOREIGN KEY (user_id)
+    REFERENCES public.users (user_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS public.notifications
+    ADD CONSTRAINT fk_notifications_workspace FOREIGN KEY (workspace_id)
+    REFERENCES public.workspaces (workspace_id) MATCH SIMPLE
+    ON UPDATE NO ACTION ON DELETE CASCADE;
+
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_user_repo_updated
+    ON public.chat_conversations(user_id, repository_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_workspace
+    ON public.chat_conversations(workspace_id);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_created
+    ON public.chat_messages(conversation_id, created_at ASC, message_id ASC);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_user_created
+    ON public.chat_messages(user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_chat_queue_poll
+    ON public.chat_message_queue(status, next_retry_at, created_at ASC, queue_id ASC);
+CREATE INDEX IF NOT EXISTS idx_chat_queue_conv_status
+    ON public.chat_message_queue(conversation_id, status);
+CREATE INDEX IF NOT EXISTS idx_chat_queue_user_status
+    ON public.chat_message_queue(user_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_read_created
+    ON public.notifications(user_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_workspace_created
+    ON public.notifications(workspace_id, created_at DESC);
+
 COMMIT;
 

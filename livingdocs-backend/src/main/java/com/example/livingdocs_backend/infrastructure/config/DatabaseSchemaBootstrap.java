@@ -266,6 +266,147 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         } catch (Exception ex) {
             log.debug("[DatabaseSchemaBootstrap] Bỏ qua đồng bộ schema multi-tenant: {}", ex.getMessage());
         }
+
+        try {
+            bootstrapChatQueueAndNotificationSchema();
+            log.info("[DatabaseSchemaBootstrap] Đã đồng bộ schema ZAZA AI chat queue & notifications thành công.");
+        } catch (Exception ex) {
+            log.debug("[DatabaseSchemaBootstrap] Bỏ qua đồng bộ schema chat queue & notifications: {}", ex.getMessage());
+        }
+    }
+
+    private void bootstrapChatQueueAndNotificationSchema() {
+        execQuietly("""
+            CREATE TABLE IF NOT EXISTS chat_conversations (
+                conversation_id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                workspace_id BIGINT,
+                repository_id BIGINT,
+                title VARCHAR(255),
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """);
+
+        execQuietly("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                message_id BIGSERIAL PRIMARY KEY,
+                conversation_id BIGINT NOT NULL,
+                user_id BIGINT NOT NULL,
+                role VARCHAR(20) NOT NULL,
+                content TEXT NOT NULL,
+                query_mode VARCHAR(30),
+                generated_sql TEXT,
+                provider VARCHAR(50),
+                model VARCHAR(100),
+                status VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+                error_message TEXT,
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """);
+
+        execQuietly("""
+            CREATE TABLE IF NOT EXISTS chat_message_queue (
+                queue_id BIGSERIAL PRIMARY KEY,
+                conversation_id BIGINT NOT NULL,
+                user_message_id BIGINT NOT NULL,
+                user_id BIGINT NOT NULL,
+                workspace_id BIGINT,
+                repository_id BIGINT,
+                doc_id BIGINT,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                status VARCHAR(30) NOT NULL DEFAULT 'QUEUED',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 3,
+                last_error TEXT,
+                locked_at TIMESTAMP WITH TIME ZONE,
+                next_retry_at TIMESTAMP WITH TIME ZONE,
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """);
+
+        execQuietly("""
+            CREATE TABLE IF NOT EXISTS notifications (
+                notification_id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                workspace_id BIGINT,
+                type VARCHAR(50) NOT NULL,
+                title VARCHAR(255) NOT NULL,
+                message TEXT NOT NULL,
+                reference_type VARCHAR(50),
+                reference_id BIGINT,
+                is_read BOOLEAN NOT NULL DEFAULT false,
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """);
+
+        execQuietly("""
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_conversations_user') THEN
+                    ALTER TABLE chat_conversations ADD CONSTRAINT fk_chat_conversations_user
+                        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_conversations_workspace') THEN
+                    ALTER TABLE chat_conversations ADD CONSTRAINT fk_chat_conversations_workspace
+                        FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_conversations_repository') THEN
+                    ALTER TABLE chat_conversations ADD CONSTRAINT fk_chat_conversations_repository
+                        FOREIGN KEY (repository_id) REFERENCES repositories(repository_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_messages_conversation') THEN
+                    ALTER TABLE chat_messages ADD CONSTRAINT fk_chat_messages_conversation
+                        FOREIGN KEY (conversation_id) REFERENCES chat_conversations(conversation_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_messages_user') THEN
+                    ALTER TABLE chat_messages ADD CONSTRAINT fk_chat_messages_user
+                        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_queue_conversation') THEN
+                    ALTER TABLE chat_message_queue ADD CONSTRAINT fk_chat_queue_conversation
+                        FOREIGN KEY (conversation_id) REFERENCES chat_conversations(conversation_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_queue_user_message') THEN
+                    ALTER TABLE chat_message_queue ADD CONSTRAINT fk_chat_queue_user_message
+                        FOREIGN KEY (user_message_id) REFERENCES chat_messages(message_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_queue_user') THEN
+                    ALTER TABLE chat_message_queue ADD CONSTRAINT fk_chat_queue_user
+                        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_queue_workspace') THEN
+                    ALTER TABLE chat_message_queue ADD CONSTRAINT fk_chat_queue_workspace
+                        FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_queue_repository') THEN
+                    ALTER TABLE chat_message_queue ADD CONSTRAINT fk_chat_queue_repository
+                        FOREIGN KEY (repository_id) REFERENCES repositories(repository_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_queue_doc') THEN
+                    ALTER TABLE chat_message_queue ADD CONSTRAINT fk_chat_queue_doc
+                        FOREIGN KEY (doc_id) REFERENCES documents(doc_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_notifications_user') THEN
+                    ALTER TABLE notifications ADD CONSTRAINT fk_notifications_user
+                        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_notifications_workspace') THEN
+                    ALTER TABLE notifications ADD CONSTRAINT fk_notifications_workspace
+                        FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE;
+                END IF;
+            END $$;
+        """);
+
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_chat_conversations_user_repo_updated ON chat_conversations(user_id, repository_id, updated_at DESC)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_chat_conversations_workspace ON chat_conversations(workspace_id)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_created ON chat_messages(conversation_id, created_at ASC, message_id ASC)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_chat_messages_user_created ON chat_messages(user_id, created_at DESC)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_chat_queue_poll ON chat_message_queue(status, next_retry_at, created_at ASC, queue_id ASC)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_chat_queue_conv_status ON chat_message_queue(conversation_id, status)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_chat_queue_user_status ON chat_message_queue(user_id, status)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_notifications_user_read_created ON notifications(user_id, is_read, created_at DESC)");
+        execQuietly("CREATE INDEX IF NOT EXISTS idx_notifications_workspace_created ON notifications(workspace_id, created_at DESC)");
     }
 
     private void bootstrapMultiTenantAndApprovalSchema() {

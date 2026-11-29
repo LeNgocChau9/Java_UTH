@@ -1,5 +1,6 @@
-from typing import List, Optional, Any
-from pydantic import BaseModel, Field, model_validator
+import re
+from typing import List, Optional, Any, Literal
+from pydantic import BaseModel, Field, model_validator, field_validator
 
 class AstExtractRequest(BaseModel):
     model_config = {"extra": "ignore"}
@@ -433,6 +434,45 @@ class ChatResponse(BaseModel):
     provider: str = Field(default="gemini", description="Mô hình / dịch vụ AI xử lý: gemini, ollama, fallback")
     model: str = Field(default="gemini-3.8-flash", description="Tên mô hình cụ thể")
     citations: List[str] = Field(default=[], description="Danh sách các nguồn tài liệu hoặc mã nguồn được trích dẫn")
+
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+class TextToSqlContext(BaseModel):
+    model_config = {"extra": "ignore", "populate_by_name": True}
+
+    workspace_id: Optional[int] = Field(default=None, alias="workspaceId")
+    repository_id: Optional[int] = Field(default=None, alias="repositoryId")
+    user_id: Optional[int] = Field(default=None, alias="userId")
+
+
+class TextToSqlRequest(AiRuntimeSettings):
+    question: str = Field(..., description="Câu hỏi của người dùng")
+    schema_ddl: Optional[str] = Field(default=None, alias="schemaDdl")
+    context: Optional[TextToSqlContext] = Field(default=None)
+    history: Optional[List[ChatMessageItem]] = Field(default=[])
+    context_chunks: Optional[List[ContextChunkItem]] = Field(default=[], alias="contextChunks")
+    code_entities: Optional[List[ChatCodeEntityItem]] = Field(default=[], alias="codeEntities")
+    provider: Optional[str] = Field(default=None)
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        cleaned = _CONTROL_CHARS_RE.sub("", value or "").strip()
+        if not cleaned:
+            raise ValueError("question must not be blank")
+        return cleaned
+
+
+class TextToSqlResponse(BaseModel):
+    status: str = Field(default="success")
+    intent: Literal["SQL_QUERY", "GENERAL_CHAT"]
+    sql: Optional[str] = Field(default=None)
+    reply: Optional[str] = Field(default=None)
+    provider: str = Field(default="gemini")
+    model: str = Field(default="gemini-3.8-flash")
+    citations: List[str] = Field(default=[])
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import logging
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,7 +24,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     logger.warning(f"[422 Validation Error] Path: {request.url.path} Errors: {exc.errors()}")
     return JSONResponse(
         status_code=422,
-        content={"detail": exc.errors(), "message": "Dữ liệu yêu cầu không hợp lệ hoặc thiếu trường bắt buộc."}
+        content={"detail": jsonable_encoder(exc.errors()), "message": "Dữ liệu yêu cầu không hợp lệ hoặc thiếu trường bắt buộc."}
     )
 
 # Cấu hình CORS để Spring Boot Backend và Next.js Frontend gọi API thoải mái

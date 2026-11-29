@@ -89,6 +89,7 @@ import {
 import { useSession } from "@/hooks/useSession";
 import { useRouter } from "next/navigation";
 import { templateService, type DriftAlertNotificationItem } from "@/services/templateService";
+import { notificationService, type NotificationItem } from "@/services/notificationService";
 import { listEnterprises } from "@/services/adminService";
 import { getAdminEnterpriseScope, setAdminEnterpriseScope } from "@/services/apiClient";
 import type { EnterpriseItem } from "@/types/auth";
@@ -390,12 +391,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [notifOpen, setNotifOpen] = useState(false);
 
-  // Cảnh báo sai lệch (Drift Alerts) cho chuông thông báo
+  // Cảnh báo sai lệch (Drift Alerts) & Thông báo ZAZA AI cho chuông thông báo
   const [driftSummary, setDriftSummary] = useState<{
     pendingCount: number;
     recentAlerts: DriftAlertNotificationItem[];
   }>({ pendingCount: 0, recentAlerts: [] });
+  const [appNotifications, setAppNotifications] = useState<NotificationItem[]>([]);
+  const [notifUnreadCount, setNotifUnreadCount] = useState(0);
   const [loadingAlerts, setLoadingAlerts] = useState(false);
+
+  const fetchNotifications = useCallback(async () => {
+    try {
+      const res = await notificationService.getNotifications({ unreadOnly: false, limit: 20 });
+      setAppNotifications(res.notifications);
+      setNotifUnreadCount(Number(res.unreadCount || 0));
+    } catch {
+      // fallback nhẹ nhàng nếu chưa kết nối backend
+    }
+  }, []);
 
   const fetchDriftAlerts = useCallback(async () => {
     try {
@@ -414,22 +427,67 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const handleMarkNotificationRead = useCallback(async (notif: NotificationItem) => {
+    try {
+      if (!notif.isRead) {
+        const res = await notificationService.markAsRead(notif.notificationId);
+        setNotifUnreadCount(res.unreadCount);
+        setAppNotifications((prev) =>
+          prev.map((item) =>
+            item.notificationId === notif.notificationId ? { ...item, isRead: true } : item
+          )
+        );
+      }
+    } catch {
+      // ignore transient error
+    }
+    setNotifOpen(false);
+    if (notif.type === "ZAZA_CHAT_SUCCESS" || notif.referenceType === "CHAT_CONVERSATION") {
+      window.dispatchEvent(
+        new CustomEvent("livingdocs:open_zaza_chat", {
+          detail: { conversationId: notif.referenceId ?? null },
+        })
+      );
+    }
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    try {
+      const res = await notificationService.markAllAsRead();
+      setNotifUnreadCount(res.unreadCount);
+      setAppNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  const totalBellCount = driftSummary.pendingCount + notifUnreadCount;
+
   useEffect(() => {
     if (!ready || !signedIn) {
       setDriftSummary({ pendingCount: 0, recentAlerts: [] });
+      setAppNotifications([]);
+      setNotifUnreadCount(0);
       return;
     }
 
     fetchDriftAlerts();
-    const interval = setInterval(fetchDriftAlerts, 20000);
+    fetchNotifications();
+    const interval = setInterval(() => {
+      fetchDriftAlerts();
+      fetchNotifications();
+    }, 20000);
 
-    // Real-Time Server-Sent Events (SSE) cho chuông thông báo (scoped per Enterprise via cookie JWT)
+    // Real-Time Server-Sent Events (SSE) cho chuông thông báo (ZAZA AI + Drift Alerts)
     let eventSource: EventSource | null = null;
     try {
-      const sseUrl = "/api/drift-alerts/stream";
+      const sseUrl = "/api/notifications/stream";
       eventSource = new EventSource(sseUrl);
       eventSource.addEventListener("drift-alert", () => {
         fetchDriftAlerts();
+      });
+      eventSource.addEventListener("notification", () => {
+        fetchNotifications();
       });
       eventSource.onerror = () => {
         eventSource?.close();
@@ -442,7 +500,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       clearInterval(interval);
       if (eventSource) eventSource.close();
     };
-  }, [ready, signedIn, user?.userId, fetchDriftAlerts]);
+  }, [ready, signedIn, user?.userId, fetchDriftAlerts, fetchNotifications]);
 
   // Modal cảnh báo hết phiên & gia hạn quyền
   const [showSessionModal, setShowSessionModal] = useState(false);
@@ -1116,15 +1174,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => {
                 setNotifOpen((v) => !v);
-                if (!notifOpen) fetchDriftAlerts();
+                if (!notifOpen) {
+                  fetchDriftAlerts();
+                  fetchNotifications();
+                }
               }}
               className="ld-btn ld-btn-ghost"
               style={{ padding: "6px 10px", position: "relative", borderRadius: 8 }}
-              aria-label={`Thông báo cảnh báo sai lệch (${driftSummary.pendingCount})`}
-              title={`Cảnh báo sai lệch (${driftSummary.pendingCount} chưa xử lý)`}
+              aria-label={`Thông báo (${totalBellCount})`}
+              title={`Thông báo (${notifUnreadCount} ZAZA AI chưa đọc, ${driftSummary.pendingCount} cảnh báo sai lệch)`}
             >
               <Bell size={17} />
-              {driftSummary.pendingCount > 0 && (
+              {totalBellCount > 0 && (
                 <span
                   style={{
                     position: "absolute",
@@ -1146,7 +1207,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     lineHeight: 1,
                   }}
                 >
-                  {driftSummary.pendingCount > 99 ? "99+" : driftSummary.pendingCount}
+                  {totalBellCount > 99 ? "99+" : totalBellCount}
                 </span>
               )}
             </button>
@@ -1157,7 +1218,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   position: "absolute",
                   top: "calc(100% + 8px)",
                   right: 0,
-                  width: 360,
+                  width: 376,
                   maxWidth: "90vw",
                   background: "#ffffff",
                   border: "1px solid #e2e8f0",
@@ -1178,33 +1239,126 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <AlertTriangle size={15} style={{ color: "#ef4444" }} />
+                    <Bell size={15} style={{ color: "#087f5b" }} />
                     <p style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", margin: 0 }}>
-                      Cảnh báo sai lệch ({driftSummary.pendingCount})
+                      Thông báo ({totalBellCount})
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      fetchDriftAlerts();
-                    }}
-                    className="ld-btn ld-btn-ghost ld-btn-sm"
-                    style={{ padding: "2px 6px", fontSize: 11 }}
-                    title="Làm mới"
-                  >
-                    <RefreshCw size={12} className={loadingAlerts ? "animate-spin" : ""} />
-                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {notifUnreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleMarkAllNotificationsRead();
+                        }}
+                        className="ld-btn ld-btn-ghost ld-btn-sm"
+                        style={{ padding: "2px 6px", fontSize: 11, color: "#087f5b", fontWeight: 600 }}
+                        title="Đánh dấu tất cả thông báo ZAZA AI đã đọc"
+                      >
+                        Đọc tất cả
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        fetchDriftAlerts();
+                        fetchNotifications();
+                      }}
+                      className="ld-btn ld-btn-ghost ld-btn-sm"
+                      style={{ padding: "2px 6px", fontSize: 11 }}
+                      title="Làm mới"
+                    >
+                      <RefreshCw size={12} className={loadingAlerts ? "animate-spin" : ""} />
+                    </button>
+                  </div>
                 </div>
 
-                <div style={{ maxHeight: 340, overflowY: "auto", padding: 8 }}>
+                <div style={{ maxHeight: 380, overflowY: "auto", padding: 8 }}>
+                  {/* ZAZA AI Retrieval Notifications */}
+                  {appNotifications.length > 0 && (
+                    <div style={{ marginBottom: 10 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "4px 6px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "#047857",
+                        }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                          <Sparkles size={12} />
+                          <span>ZAZA AI ({notifUnreadCount} chưa đọc)</span>
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        {appNotifications.map((item) => (
+                          <button
+                            key={item.notificationId}
+                            type="button"
+                            onClick={() => void handleMarkNotificationRead(item)}
+                            style={{
+                              width: "100%",
+                              textAlign: "left",
+                              padding: "9px 11px",
+                              borderRadius: 8,
+                              border: item.isRead ? "1px solid #f1f5f9" : "1px solid #a7f3d0",
+                              background: item.isRead ? "#ffffff" : "#ecfdf5",
+                              cursor: "pointer",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 4,
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                              <span style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>
+                                {item.title}
+                              </span>
+                              {!item.isRead && (
+                                <span
+                                  style={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: "50%",
+                                    background: "#059669",
+                                    flexShrink: 0,
+                                  }}
+                                />
+                              )}
+                            </div>
+                            <p style={{ fontSize: 11.5, color: "#334155", margin: 0, lineHeight: 1.4 }}>
+                              {item.message}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Drift Alerts Section */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "4px 6px",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#b91c1c",
+                    }}
+                  >
+                    <AlertTriangle size={12} />
+                    <span>Cảnh báo sai lệch ({driftSummary.pendingCount})</span>
+                  </div>
+
                   {driftSummary.recentAlerts.length === 0 ? (
-                    <div style={{ padding: 20, textAlign: "center", color: "#64748b", fontSize: 12 }}>
-                      <CheckCircle size={22} style={{ color: "#10b981", margin: "0 auto 8px" }} />
+                    <div style={{ padding: 14, textAlign: "center", color: "#64748b", fontSize: 12 }}>
+                      <CheckCircle size={20} style={{ color: "#10b981", margin: "0 auto 6px" }} />
                       <p style={{ margin: 0, fontWeight: 500 }}>Không có cảnh báo sai lệch nào chưa xử lý.</p>
-                      <p style={{ margin: "4px 0 0", fontSize: 11, color: "#94a3b8" }}>
-                        Tài liệu và mã nguồn đang đồng bộ hoàn hảo.
-                      </p>
                     </div>
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

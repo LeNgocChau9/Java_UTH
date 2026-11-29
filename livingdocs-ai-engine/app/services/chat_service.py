@@ -185,7 +185,7 @@ class ChatService:
                 logger.warning(f"[ChatService] Lỗi khi gọi Gemini ({ex}). Chuyển đổi sang AI Local (Ollama)...")
 
         # 2. FAILOVER SANG AI LOCAL (OLLAMA TRÊN GPU CỤC BỘ)
-        if OllamaDocService.is_available():
+        if routing != "cloud_only" and OllamaDocService.is_available():
             try:
                 logger.info("[ChatService] Đang điều phối câu hỏi sang AI Local (Ollama)...")
                 ollama_reply, model_used = cls._call_ollama_chat(request, system_instruction)

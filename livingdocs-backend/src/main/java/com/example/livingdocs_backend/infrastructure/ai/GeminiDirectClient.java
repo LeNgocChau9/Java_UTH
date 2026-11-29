@@ -81,14 +81,29 @@ public class GeminiDirectClient {
         log.info("[GeminiDirectClient] Khởi tạo thành công với {} Google Gemini API keys dự phòng", this.configuredKeys.size());
     }
 
+    public record TextToSqlFallbackResult(
+            String intent,
+            String sql,
+            String reply,
+            String provider,
+            String model
+    ) {
+    }
+
     /**
      * Thu thập danh sách toàn bộ API Key khả dụng (tách biệt từng key từ DB và Environment).
      */
     public List<String> getAllAvailableKeys() {
+        return getAllAvailableKeys(null);
+    }
+
+    public List<String> getAllAvailableKeys(Long workspaceId) {
         Set<String> keys = new LinkedHashSet<>();
         if (aiRuntimeConfigService != null) {
             try {
-                var raw = aiRuntimeConfigService.getRawSettings();
+                var raw = workspaceId != null
+                        ? aiRuntimeConfigService.getRawSettingsForWorkspace(workspaceId)
+                        : aiRuntimeConfigService.getRawSettings();
                 if (raw != null && StringUtils.hasText(raw.apiKey()) && !AiRuntimeConfigService.isMasked(raw.apiKey())) {
                     for (String k : raw.apiKey().split(",")) {
                         String clean = k.trim();
@@ -113,7 +128,11 @@ public class GeminiDirectClient {
      * Lấy 1 API Key đơn lẻ đang hoạt động để gửi request.
      */
     public String getEffectiveApiKey() {
-        List<String> keys = getAllAvailableKeys();
+        return getEffectiveApiKey(null);
+    }
+
+    public String getEffectiveApiKey(Long workspaceId) {
+        List<String> keys = getAllAvailableKeys(workspaceId);
         if (keys.isEmpty()) {
             return "";
         }
@@ -133,7 +152,11 @@ public class GeminiDirectClient {
     }
 
     public boolean isAvailable() {
-        return !getAllAvailableKeys().isEmpty();
+        return isAvailable(null);
+    }
+
+    public boolean isAvailable(Long workspaceId) {
+        return !getAllAvailableKeys(workspaceId).isEmpty();
     }
 
     /**
@@ -141,7 +164,11 @@ public class GeminiDirectClient {
      * Tự động thử qua danh sách Candidate Models khi gặp 503 (bận) hoặc 404 (model cũ).
      */
     public Optional<String> callGemini(String systemPrompt, String userPrompt, Double temperature) {
-        List<String> availableKeys = getAllAvailableKeys();
+        return callGemini(systemPrompt, userPrompt, temperature, null);
+    }
+
+    public Optional<String> callGemini(String systemPrompt, String userPrompt, Double temperature, Long workspaceId) {
+        List<String> availableKeys = getAllAvailableKeys(workspaceId);
         if (availableKeys.isEmpty()) {
             log.warn("[GeminiDirectClient] Không có API Key Gemini khả dụng");
             return Optional.empty();
@@ -149,7 +176,7 @@ public class GeminiDirectClient {
 
         int maxKeyAttempts = Math.min(availableKeys.size(), 3);
         for (int keyAttempt = 0; keyAttempt < maxKeyAttempts; keyAttempt++) {
-            String apiKey = getEffectiveApiKey();
+            String apiKey = getEffectiveApiKey(workspaceId);
             if (!StringUtils.hasText(apiKey)) {
                 break;
             }
@@ -289,5 +316,83 @@ public class GeminiDirectClient {
                 + "Hãy phân tích thay đổi của thành phần '" + entityName + "' và cập nhật lại toàn bộ tài liệu Markdown hoàn chỉnh phản ánh đúng logic mới.";
 
         return callGemini(systemPrompt, userPrompt, 0.2);
+    }
+
+    /**
+     * Fallback Text-to-SQL trực tiếp qua Gemini khi AI Engine không khả dụng.
+     * Chỉ gửi schema DDL đã làm sạch, câu hỏi và context IDs (tuyệt đối không gửi dữ liệu DB thô).
+     */
+    public Optional<TextToSqlFallbackResult> generateTextToSql(
+            String question,
+            String schemaDdl,
+            Long workspaceId,
+            Long repositoryId,
+            Long userId
+    ) {
+        if (!StringUtils.hasText(question) || !isAvailable(workspaceId)) {
+            return Optional.empty();
+        }
+
+        String systemPrompt = "Bạn là bộ phân loại ý định và sinh truy vấn PostgreSQL chỉ đọc (Text-to-SQL) cho LivingDocs.\n"
+                + "Trả về DUY NHẤT một đối tượng JSON hợp lệ (không markdown bọc ngoài) có dạng:\n"
+                + "{\"intent\":\"SQL_QUERY\"|\"GENERAL_CHAT\",\"sql\":string|null,\"reply\":string|null}\n"
+                + "Quy tắc:\n"
+                + "1. Nếu câu hỏi hỏi về số liệu/danh sách/thống kê trong DB, đặt intent=\"SQL_QUERY\", sql là 1 câu SELECT hoặc WITH...SELECT không dấu ';', dùng đúng tên bảng không tiền tố public., không comment.\n"
+                + "2. Nếu câu hỏi mang tính khái niệm/hướng dẫn sử dụng LivingDocs, đặt intent=\"GENERAL_CHAT\", sql=null, reply ngắn gọn bằng tiếng Việt.\n"
+                + "3. Tuyệt đối không sinh INSERT/UPDATE/DELETE/DROP/ALTER/TRUNCATE/COPY/pg_sleep hoặc truy cập bảng nhạy cảm.";
+
+        StringBuilder userPrompt = new StringBuilder();
+        userPrompt.append("### SANITIZED SCHEMA DDL (NO RAW ROWS):\n")
+                .append(StringUtils.hasText(schemaDdl) ? schemaDdl : "(empty)")
+                .append("\n\n### ACTIVE CONTEXT:\n");
+        if (workspaceId != null) {
+            userPrompt.append("- workspace_id: ").append(workspaceId).append("\n");
+        }
+        if (repositoryId != null) {
+            userPrompt.append("- repository_id: ").append(repositoryId).append("\n");
+        }
+        if (userId != null) {
+            userPrompt.append("- user_id: ").append(userId).append("\n");
+        }
+        userPrompt.append("\n### USER QUESTION:\n").append(question.trim());
+
+        Optional<String> rawOpt = callGemini(systemPrompt, userPrompt.toString(), 0.1, workspaceId);
+        if (rawOpt.isEmpty() || !StringUtils.hasText(rawOpt.get())) {
+            return Optional.empty();
+        }
+
+        String raw = rawOpt.get().trim();
+        String cleaned = stripCodeFence(raw);
+        try {
+            JsonNode node = objectMapper.readTree(cleaned);
+            if (node.isObject() && node.has("intent")) {
+                String intent = node.path("intent").asText("GENERAL_CHAT").trim().toUpperCase(Locale.ROOT);
+                String sql = node.hasNonNull("sql") ? node.get("sql").asText() : null;
+                String reply = node.hasNonNull("reply") ? node.get("reply").asText() : null;
+                return Optional.of(new TextToSqlFallbackResult(intent, sql, reply, "gemini", "gemini-direct"));
+            }
+        } catch (Exception ignored) {
+            // Fall through to plain SQL or general text interpretation
+        }
+
+        String upper = cleaned.toUpperCase(Locale.ROOT);
+        if (upper.startsWith("SELECT ") || upper.startsWith("WITH ")) {
+            return Optional.of(new TextToSqlFallbackResult("SQL_QUERY", cleaned, null, "gemini", "gemini-direct"));
+        }
+        return Optional.of(new TextToSqlFallbackResult("GENERAL_CHAT", null, raw, "gemini", "gemini-direct"));
+    }
+
+    private static String stripCodeFence(String text) {
+        String trimmed = text.trim();
+        if (trimmed.startsWith("```")) {
+            int firstNewline = trimmed.indexOf('\n');
+            if (firstNewline > 0) {
+                trimmed = trimmed.substring(firstNewline + 1);
+            }
+            if (trimmed.endsWith("```")) {
+                trimmed = trimmed.substring(0, trimmed.length() - 3);
+            }
+        }
+        return trimmed.trim();
     }
 }

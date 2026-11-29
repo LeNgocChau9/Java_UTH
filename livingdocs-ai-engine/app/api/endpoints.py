@@ -20,12 +20,15 @@ from app.schemas.ai_schemas import (
     DocSectionDiffItem,
     ChatRequest,
     ChatResponse,
+    TextToSqlRequest,
+    TextToSqlResponse,
     EmbeddingRequest,
     EmbeddingResponse,
     RagChunkRequest,
     RagChunkResponse,
 )
 from app.services.chat_service import ChatService
+from app.services.text_to_sql_service import TextToSqlService
 from app.services.embedding_service import EmbeddingService
 from app.services.rag_chunk_service import RagChunkService
 from app.services.tree_sitter_ast_parser import parse_multilingual_ast, parse_java_with_treesitter
@@ -424,6 +427,16 @@ async def chat_with_ai(request: ChatRequest):
     Ưu tiên sử dụng Gemini API Key -> nếu cạn hạn mức hoặc lỗi thì tự động chuyển sang AI Local (Ollama).
     """
     return await ChatService.chat(request)
+
+
+@router.post(
+    "/text-to-sql",
+    response_model=TextToSqlResponse,
+    summary="Sinh truy vấn PostgreSQL chỉ đọc (SELECT) từ schema DDL đã làm sạch",
+    description="Chỉ tiếp nhận schema DDL và câu hỏi; không bao giờ kết nối DB hay đọc dữ liệu thô."
+)
+async def generate_text_to_sql(request: TextToSqlRequest):
+    return await TextToSqlService.generate_sql(request)
 
 
 @router.get(
