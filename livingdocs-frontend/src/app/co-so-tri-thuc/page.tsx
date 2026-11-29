@@ -321,7 +321,7 @@ export default function CoSoTriThucPage() {
               </div>
               <div>
                 <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: "var(--color-text-primary, #0f172a)" }}>
-                  Cơ sở Tri thức & AI Q&A Hub
+                  Context AI Repository
                 </h1>
                 <p style={{ fontSize: 13, color: "var(--color-text-secondary, #64748b)", margin: "2px 0 0 0" }}>
                   Truy vấn ngữ nghĩa pgvector (Cosine Similarity) kết hợp PostgreSQL Full-Text Search và Trợ lý AI Hỏi đáp

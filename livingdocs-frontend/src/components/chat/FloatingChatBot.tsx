@@ -627,7 +627,10 @@ function FloatingChatBotInner() {
                         <span>{m.content}</span>
                       ) : (
                         <div>
-                          <MarkdownViewer content={m.content} />
+                          <MarkdownViewer
+                            content={m.content}
+                            className={isSqlAnswer ? "[&_thead]:hidden" : undefined}
+                          />
                           {m.citations && m.citations.length > 0 && (
                             <div
                               style={{
