@@ -2153,6 +2153,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
             }
 
             List<DocCodeLinkEntity> linksToSave = new ArrayList<>();
+            List<CodeEntityJpaEntity> documentedEntities = new ArrayList<>();
             Set<String> seenKeys = new HashSet<>();
 
             for (CodeEntityJpaEntity entity : entities) {
@@ -2181,11 +2182,18 @@ public class DocumentServiceImpl implements DocumentServicePort {
                                 .build();
                         linksToSave.add(link);
                     }
+                    if (!"DOCUMENTED".equalsIgnoreCase(entity.getDocStatus())) {
+                        entity.setDocStatus("DOCUMENTED");
+                        documentedEntities.add(entity);
+                    }
                 }
             }
 
             if (!linksToSave.isEmpty()) {
                 docCodeLinkRepository.saveAll(linksToSave);
+                if (!documentedEntities.isEmpty()) {
+                    codeEntityRepository.saveAll(documentedEntities);
+                }
                 log.info("Tự động liên kết Grounding thành công {} thực thể code cho tài liệu ID: {}", linksToSave.size(), docId);
             }
         } catch (Exception e) {

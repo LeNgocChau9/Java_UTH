@@ -82,6 +82,9 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
     @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.security.TenantAccessService tenantAccessService;
 
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataCodeEntityRepository codeEntityRepository;
+
     public static final String BOT_MARKER = "<!-- livingdocs-drift-alert -->";
 
     @Autowired
@@ -246,29 +249,7 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                             }
                         }
                     }
-                    // Nếu chưa có tài liệu nào khớp chính xác tên file, gán vào tài liệu đầu tiên
-                    // của repo để theo dõi
-                    if (!foundRelated && !directDocs.isEmpty()) {
-                        DocumentEntity fallbackDoc = directDocs.get(0);
-                        String key = fallbackDoc.getDocId() + ":" + methodName;
-                        if (seenDocEntityKeys.add(key)) {
-                            affectedDocs.add(AffectedDocumentResultDto.builder()
-                                    .documentId(fallbackDoc.getDocId())
-                                    .documentTitle(fallbackDoc.getTitle())
-                                    .documentPath(fallbackDoc.getTargetPath())
-                                    .relatedFilePath(filePath)
-                                    .className(className)
-                                    .methodName(methodName)
-                                    .changeType(changeType)
-                                    .severity(severity)
-                                    .details(details)
-                                    .startLine(entity.start_line())
-                                    .endLine(entity.end_line())
-                                    .oldSignature(entity.old_signature())
-                                    .newSignature(entity.new_signature())
-                                    .build());
-                        }
-                    }
+                    // Không gán đại vào tài liệu đầu tiên của repo nếu không có tài liệu nào liên quan tới file/class thay đổi.
                 } else {
                     for (DocCodeLinkEntity link : matchedLinks) {
                         String key = link.getDocumentId() + ":" + methodName;
@@ -332,10 +313,17 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
         Optional<PullRequestEntity> prOpt = pullRequestRepository.findByRepositoryIdAndPrNumber(repositoryId, prNumber);
         Long prId = prOpt.map(PullRequestEntity::getPrId).orElse(null);
 
-        // 3. Tạo bản ghi vào bảng document_change_alerts (drift_alerts) với phân tích
-        // AI ngữ nghĩa nếu có
+        // 3. Tạo bản ghi vào bảng document_change_alerts (có chống trùng lặp OPEN alert) với phân tích AI ngữ nghĩa
         Instant now = Instant.now();
+        List<DocumentChangeAlertEntity> existingOpenAlerts = alertRepository.findByRepositoryIdAndStatus(repositoryId, "OPEN");
+        Set<String> existingOpenKeys = new HashSet<>();
+        if (existingOpenAlerts != null) {
+            for (DocumentChangeAlertEntity existing : existingOpenAlerts) {
+                existingOpenKeys.add(alertDedupKey(existing.getDocumentId(), existing.getSourcePrId(), existing.getDetails()));
+            }
+        }
         List<DocumentChangeAlertEntity> savedAlerts = new ArrayList<>();
+        List<AffectedDocumentResultDto> savedItems = new ArrayList<>();
 
         for (AffectedDocumentResultDto item : affectedDocs) {
             String classification = switch (item.changeType()) {
@@ -362,6 +350,11 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                 }
             }
 
+            String dedupKey = alertDedupKey(item.documentId(), prId, details);
+            if (!existingOpenKeys.add(dedupKey)) {
+                continue;
+            }
+
             DocumentChangeAlertEntity alert = DocumentChangeAlertEntity.builder()
                     .repositoryId(repositoryId)
                     .documentId(item.documentId())
@@ -375,25 +368,33 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                     .build();
 
             savedAlerts.add(alert);
+            savedItems.add(item);
         }
 
         if (!savedAlerts.isEmpty()) {
             alertRepository.saveAll(savedAlerts);
             log.info("[DocDrift] Đã lưu {} bản ghi vào bảng document_change_alerts", savedAlerts.size());
 
-            // Đồng bộ sang bảng drift_alerts (CI CLI) để hợp nhất 2 bảng
+            // Đồng bộ sang bảng drift_alerts (CI CLI) với đúng filePath, methodName và diff chữ ký thật
             if (jpaDriftAlertRepository != null) {
                 try {
                     List<com.example.livingdocs_backend.infrastructure.persistence.entity.DriftAlertEntity> driftList = new ArrayList<>();
-                    for (var dca : savedAlerts) {
+                    for (int i = 0; i < savedAlerts.size(); i++) {
+                        DocumentChangeAlertEntity dca = savedAlerts.get(i);
+                        AffectedDocumentResultDto src = savedItems.get(i);
+                        String realFilePath = StringUtils.hasText(src.relatedFilePath())
+                                ? src.relatedFilePath()
+                                : (StringUtils.hasText(src.documentPath()) ? src.documentPath() : "unknown");
+                        String realSnippet = buildStructuredCodeDiff(src.oldSignature(), src.newSignature(), src.details());
                         driftList.add(com.example.livingdocs_backend.infrastructure.persistence.entity.DriftAlertEntity.builder()
                                 .repoId(repositoryId)
                                 .prNumber(prNumber)
                                 .documentId(dca.getDocumentId())
-                                .filePath("src/main/java")
+                                .filePath(realFilePath)
+                                .methodName(src.methodName() != null ? src.methodName() : src.className())
                                 .severity(dca.getSeverity() != null ? dca.getSeverity() : "MEDIUM")
                                 .status(dca.getStatus() != null ? dca.getStatus() : "OPEN")
-                                .diffSnippet(dca.getDetails())
+                                .diffSnippet(realSnippet)
                                 .changeType(dca.getClassification())
                                 .createdAt(now)
                                 .build());
@@ -540,46 +541,57 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                     : String.format("Đã hoàn tất phân tích PR #%d trên %s. Phát hiện %d cảnh báo sai lệch.",
                             prNumber, repo.getRepoFullName(), createdAlerts.size());
         } catch (Exception ex) {
-            log.warn("[DocDrift Manual] Kéo diff trực tiếp từ GitHub cho PR #{} gặp lỗi ({}), chuyển sang đối chiếu dữ liệu PR nội bộ...",
+            log.warn("[DocDrift Manual] Kéo diff trực tiếp từ GitHub cho PR #{} gặp lỗi ({}), kiểm tra dữ liệu PR nội bộ...",
                     prNumber, ex.getMessage());
 
             Optional<PullRequestEntity> prOpt = pullRequestRepository.findByRepositoryIdAndPrNumber(repositoryId, prNumber);
-            Long prId = prOpt.map(PullRequestEntity::getPrId).orElse(prNumber.longValue());
-            String headCommit = prOpt.map(PullRequestEntity::getHeadCommitHash).orElse("manual-pr-" + prNumber);
-            String prTitle = prOpt.map(PullRequestEntity::getTitle).orElse("Pull Request #" + prNumber);
+            if (prOpt.isEmpty()) {
+                throw new IllegalArgumentException("Không thể lấy Git Diff từ GitHub cho PR #" + prNumber
+                        + " và chưa có dữ liệu PR này trong hệ thống: " + ex.getMessage());
+            }
+            Long prId = prOpt.get().getPrId();
+            String headCommit = prOpt.get().getHeadCommitHash() != null ? prOpt.get().getHeadCommitHash() : "manual-pr-" + prNumber;
+            String prTitle = prOpt.get().getTitle() != null ? prOpt.get().getTitle() : "Pull Request #" + prNumber;
 
             List<DocumentEntity> repoDocs = documentRepository.findByRepoId(repositoryId);
             if (!repoDocs.isEmpty()) {
                 DocumentEntity targetDoc = repoDocs.get(0);
-                DocumentChangeAlertEntity alert = DocumentChangeAlertEntity.builder()
-                        .repositoryId(repositoryId)
-                        .documentId(targetDoc.getDocId())
-                        .sourcePrId(prId)
-                        .sourceCommit(headCommit)
-                        .classification("SIGNATURE")
-                        .severity("HIGH")
-                        .status("OPEN")
-                        .details(String.format("[Phân tích thủ công PR #%d - %s] Phát hiện thay đổi tại nhánh %s cần đối chiếu cập nhật với tài liệu '%s' (%s).",
-                                prNumber, prTitle,
-                                prOpt.map(PullRequestEntity::getHeadBranch).orElse("feature"),
-                                targetDoc.getTitle(),
-                                targetDoc.getTargetPath() != null ? targetDoc.getTargetPath() : "docs/README.md"))
-                        .createdAt(now)
-                        .build();
-                DocumentChangeAlertEntity savedManualAlert = alertRepository.save(alert);
-                createdAlerts.add(savedManualAlert);
-                if (webhookDispatcher != null) {
-                    webhookDispatcher.dispatchDriftAlert(
-                            repositoryId,
-                            targetDoc.getDocId(),
-                            savedManualAlert.getSeverity(),
-                            savedManualAlert.getDetails(),
-                            repo.getRepoFullName() + " PR #" + prNumber
-                    );
+                String details = String.format("[Phân tích thủ công PR #%d - %s] Phát hiện thay đổi tại nhánh %s cần đối chiếu cập nhật với tài liệu '%s' (%s).",
+                        prNumber, prTitle,
+                        prOpt.get().getHeadBranch() != null ? prOpt.get().getHeadBranch() : "feature",
+                        targetDoc.getTitle(),
+                        targetDoc.getTargetPath() != null ? targetDoc.getTargetPath() : "docs/README.md");
+
+                boolean duplicateOpen = hasExistingOpenAlert(repositoryId, targetDoc.getDocId(), prId, details);
+                if (!duplicateOpen) {
+                    DocumentChangeAlertEntity alert = DocumentChangeAlertEntity.builder()
+                            .repositoryId(repositoryId)
+                            .documentId(targetDoc.getDocId())
+                            .sourcePrId(prId)
+                            .sourceCommit(headCommit)
+                            .classification("SIGNATURE")
+                            .severity("HIGH")
+                            .status("OPEN")
+                            .details(details)
+                            .createdAt(now)
+                            .build();
+                    DocumentChangeAlertEntity savedManualAlert = alertRepository.save(alert);
+                    createdAlerts.add(savedManualAlert);
+                    if (webhookDispatcher != null) {
+                        webhookDispatcher.dispatchDriftAlert(
+                                repositoryId,
+                                targetDoc.getDocId(),
+                                savedManualAlert.getSeverity(),
+                                savedManualAlert.getDetails(),
+                                repo.getRepoFullName() + " PR #" + prNumber
+                        );
+                    }
                 }
             }
-            statusMessage = String.format("Đã phân tích thủ công PR #%d (%s) và ghi nhận %d cảnh báo sai lệch vào lịch sử.",
-                    prNumber, repo.getRepoFullName(), createdAlerts.size());
+            statusMessage = createdAlerts.isEmpty()
+                    ? String.format("PR #%d (%s) đã có cảnh báo OPEN trước đó hoặc chưa phát hiện sai lệch mới.", prNumber, repo.getRepoFullName())
+                    : String.format("Đã phân tích thủ công PR #%d (%s) và ghi nhận %d cảnh báo sai lệch vào lịch sử.",
+                            prNumber, repo.getRepoFullName(), createdAlerts.size());
         }
 
         return ManualDriftAnalysisResponseDto.builder()
@@ -614,6 +626,13 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                 : Collections.emptyList();
 
         List<DocumentChangeAlertEntity> savedAlerts = new ArrayList<>();
+        Set<String> seenKeys = new HashSet<>();
+        List<DocumentChangeAlertEntity> existingOpen = alertRepository.findByRepositoryIdAndStatus(repoId, "OPEN");
+        if (existingOpen != null) {
+            for (DocumentChangeAlertEntity e : existingOpen) {
+                seenKeys.add(alertDedupKey(e.getDocumentId(), e.getSourcePrId(), e.getDetails()));
+            }
+        }
 
         if (!links.isEmpty()) {
             for (DocCodeLinkEntity link : links) {
@@ -621,27 +640,37 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                         ? link.getMethodName()
                         : (StringUtils.hasText(link.getClassName()) ? link.getClassName() : link.getFilePath());
 
+                com.example.livingdocs_backend.infrastructure.persistence.entity.CodeEntityJpaEntity liveEntity = null;
+                if (codeEntityRepository != null && link.getEntityId() != null) {
+                    liveEntity = codeEntityRepository.findById(link.getEntityId()).orElse(null);
+                }
+
+                String liveSignature = liveEntity != null && StringUtils.hasText(liveEntity.getSignature())
+                        ? liveEntity.getSignature().trim()
+                        : null;
+                String liveFilePath = liveEntity != null && StringUtils.hasText(liveEntity.getFilePath())
+                        ? liveEntity.getFilePath()
+                        : link.getFilePath();
+
                 boolean mentionedInDoc = StringUtils.hasText(currentDocContent)
+                        && StringUtils.hasText(methodOrClass)
                         && currentDocContent.toLowerCase(Locale.ROOT).contains(methodOrClass.toLowerCase(Locale.ROOT));
 
-                String classification = mentionedInDoc ? "SEMANTIC" : "SIGNATURE";
-                String severity = mentionedInDoc ? "MEDIUM" : "HIGH";
-                String details = mentionedInDoc
-                        ? String.format("[Phân tích thủ công Tài liệu '%s'] Thực thể mã nguồn `%s` tại file `%s` đã thay đổi logic thực thi so với mô tả hiện hành, đề xuất rà soát và cập nhật đặc tả.",
-                                doc.getTitle(), methodOrClass, link.getFilePath())
-                        : String.format("[Phân tích thủ công Tài liệu '%s'] Phát hiện thực thể `%s` (`%s`) được liên kết nhưng chưa được đặc tả đầy đủ chữ ký hàm trong nội dung tài liệu hiện hành.",
-                                doc.getTitle(), methodOrClass, link.getFilePath());
+                String realCodeContext = liveSignature != null
+                        ? "+ " + liveSignature + (liveEntity.getStartLine() != null ? " // " + liveFilePath + ":" + liveEntity.getStartLine() : "")
+                        : "Thực thể: " + methodOrClass + " (" + liveFilePath + ")";
 
                 AffectedDocumentResultDto itemDto = AffectedDocumentResultDto.builder()
                         .documentId(documentId)
                         .documentTitle(doc.getTitle())
                         .documentPath(doc.getTargetPath())
-                        .relatedFilePath(link.getFilePath())
+                        .relatedFilePath(liveFilePath)
                         .className(link.getClassName())
                         .methodName(link.getMethodName())
-                        .changeType("MODIFIED")
-                        .severity(severity)
-                        .details(details)
+                        .changeType(mentionedInDoc ? "MODIFIED" : "SIGNATURE_CHANGED")
+                        .severity(mentionedInDoc ? "MEDIUM" : "HIGH")
+                        .newSignature(liveSignature)
+                        .details(realCodeContext)
                         .build();
 
                 AiDriftAnalyzeResponseDto aiRes = analyzeDriftWithAi(
@@ -650,6 +679,20 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                         0,
                         repoId
                 );
+
+                // Nếu thực thể đã được nhắc trong tài liệu và AI xác nhận KHÔNG trôi dạt (hoặc không có bằng chứng lệch), bỏ qua!
+                if (mentionedInDoc && (aiRes == null || !Boolean.TRUE.equals(aiRes.getIs_drifted()))) {
+                    continue;
+                }
+
+                String classification = mentionedInDoc ? "SEMANTIC" : "SIGNATURE";
+                String severity = mentionedInDoc ? "MEDIUM" : "HIGH";
+                String details = mentionedInDoc
+                        ? String.format("[Phân tích Tài liệu '%s'] Thực thể mã nguồn `%s` tại file `%s` có sai lệch ngữ nghĩa so với đặc tả hiện hành.",
+                                doc.getTitle(), methodOrClass, liveFilePath)
+                        : String.format("[Phân tích Tài liệu '%s'] Thực thể `%s` tại file `%s` chưa được đặc tả trong nội dung tài liệu hiện hành%s.",
+                                doc.getTitle(), methodOrClass, liveFilePath,
+                                liveSignature != null ? " (Chữ ký mã nguồn: `" + liveSignature + "`)" : "");
 
                 if (aiRes != null && aiRes.getSeverity() != null) {
                     if (StringUtils.hasText(aiRes.getSeverity())) {
@@ -663,10 +706,16 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                     }
                 }
 
+                String dedupKey = alertDedupKey(documentId, null, details);
+                if (!seenKeys.add(dedupKey)) {
+                    continue;
+                }
+
                 DocumentChangeAlertEntity alert = DocumentChangeAlertEntity.builder()
                         .repositoryId(repoId)
                         .documentId(documentId)
-                        .sourceCommit("manual-doc-scan")
+                        .sourceCommit(liveEntity != null && StringUtils.hasText(liveEntity.getCommitHash())
+                                ? liveEntity.getCommitHash() : "manual-doc-scan")
                         .classification(classification)
                         .severity(severity)
                         .status("OPEN")
@@ -675,6 +724,25 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                         .build();
                 DocumentChangeAlertEntity savedDocAlert = alertRepository.save(alert);
                 savedAlerts.add(savedDocAlert);
+
+                if (jpaDriftAlertRepository != null && StringUtils.hasText(liveFilePath)) {
+                    try {
+                        jpaDriftAlertRepository.save(com.example.livingdocs_backend.infrastructure.persistence.entity.DriftAlertEntity.builder()
+                                .repoId(repoId)
+                                .documentId(documentId)
+                                .filePath(liveFilePath)
+                                .methodName(methodOrClass)
+                                .severity(severity)
+                                .status("OPEN")
+                                .diffSnippet(buildStructuredCodeDiff(null, liveSignature, details))
+                                .changeType(classification)
+                                .createdAt(now)
+                                .build());
+                    } catch (Exception ex) {
+                        log.warn("[DocDrift] Bỏ qua đồng bộ drift_alerts cho docId={}: {}", documentId, ex.getMessage());
+                    }
+                }
+
                 if (webhookDispatcher != null) {
                     webhookDispatcher.dispatchDriftAlert(
                             repoId,
@@ -685,37 +753,32 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                     );
                 }
             }
-        } else {
+        } else if (!StringUtils.hasText(currentDocContent)) {
             String targetPath = StringUtils.hasText(doc.getTargetPath()) ? doc.getTargetPath() : "docs/" + doc.getTitle();
-            boolean isShortDoc = currentDocContent == null || currentDocContent.trim().length() < 150;
-            String classification = isShortDoc ? "REFERENCE" : "SEMANTIC";
-            String severity = isShortDoc ? "HIGH" : "MEDIUM";
             String details = String.format(
-                    "[Phân tích thủ công Tài liệu '%s'] Đối chiếu nội dung hiện hành (%s) với cấu trúc mã nguồn mới nhất của kho lưu trữ: Phát hiện điểm lệch %s cần bổ sung và đồng bộ đặc tả kỹ thuật.",
-                    doc.getTitle(), targetPath, classification);
-
-            DocumentChangeAlertEntity alert = DocumentChangeAlertEntity.builder()
-                    .repositoryId(repoId)
-                    .documentId(documentId)
-                    .sourceCommit("manual-doc-scan")
-                    .classification(classification)
-                    .severity(severity)
-                    .status("OPEN")
-                    .details(details)
-                    .createdAt(now)
-                    .build();
-            DocumentChangeAlertEntity savedFallbackAlert = alertRepository.save(alert);
-            savedAlerts.add(savedFallbackAlert);
-            if (webhookDispatcher != null) {
-                webhookDispatcher.dispatchDriftAlert(
-                        repoId,
-                        documentId,
-                        savedFallbackAlert.getSeverity(),
-                        savedFallbackAlert.getDetails(),
-                        doc.getTitle()
-                );
+                    "[Phân tích Tài liệu '%s'] Tài liệu tại '%s' hiện đang trống nội dung, cần bổ sung đặc tả kỹ thuật.",
+                    doc.getTitle(), targetPath);
+            if (seenKeys.add(alertDedupKey(documentId, null, details))) {
+                DocumentChangeAlertEntity alert = DocumentChangeAlertEntity.builder()
+                        .repositoryId(repoId)
+                        .documentId(documentId)
+                        .sourceCommit("manual-doc-scan")
+                        .classification("REFERENCE")
+                        .severity("HIGH")
+                        .status("OPEN")
+                        .details(details)
+                        .createdAt(now)
+                        .build();
+                savedAlerts.add(alertRepository.save(alert));
             }
         }
+
+        String summaryMessage = savedAlerts.isEmpty()
+                ? (links.isEmpty()
+                        ? String.format("Tài liệu \"%s\" chưa liên kết với thực thể mã nguồn nào (doc_code_links) — không phát hiện trôi dạt.", doc.getTitle())
+                        : String.format("Tài liệu \"%s\" đang khớp với %d thực thể mã nguồn liên kết — không phát hiện sai lệch mới.", doc.getTitle(), links.size()))
+                : String.format("Đã hoàn tất đối chiếu mã nguồn với tài liệu \"%s\". Phát hiện và lưu vết %d cảnh báo sai lệch thật.",
+                        doc.getTitle(), savedAlerts.size());
 
         return ManualDriftAnalysisResponseDto.builder()
                 .mode("DOCUMENT")
@@ -725,9 +788,36 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
                 .totalDriftsDetected(savedAlerts.size())
                 .alerts(savedAlerts)
                 .analyzedAt(now)
-                .message(String.format("Đã hoàn tất đối chiếu mã nguồn mới nhất với tài liệu \"%s\". Phát hiện và lưu vết %d cảnh báo sai lệch.",
-                        doc.getTitle(), savedAlerts.size()))
+                .message(summaryMessage)
                 .build();
+    }
+
+    private boolean hasExistingOpenAlert(Long repositoryId, Long documentId, Long sourcePrId, String details) {
+        List<DocumentChangeAlertEntity> existing = alertRepository.findByRepositoryIdAndStatus(repositoryId, "OPEN");
+        if (existing == null || existing.isEmpty()) {
+            return false;
+        }
+        String key = alertDedupKey(documentId, sourcePrId, details);
+        return existing.stream().anyMatch(e -> key.equals(alertDedupKey(e.getDocumentId(), e.getSourcePrId(), e.getDetails())));
+    }
+
+    private static String alertDedupKey(Long documentId, Long sourcePrId, String details) {
+        String normalizedDetails = details == null ? "" : details.trim();
+        return (documentId != null ? documentId : 0L) + "|" + (sourcePrId != null ? sourcePrId : 0L) + "|" + normalizedDetails;
+    }
+
+    private static String buildStructuredCodeDiff(String oldSignature, String newSignature, String fallbackDetails) {
+        StringBuilder sb = new StringBuilder();
+        if (StringUtils.hasText(oldSignature)) {
+            sb.append("- ").append(oldSignature.trim()).append("\n");
+        }
+        if (StringUtils.hasText(newSignature)) {
+            sb.append("+ ").append(newSignature.trim()).append("\n");
+        }
+        if (sb.isEmpty() && StringUtils.hasText(fallbackDetails)) {
+            sb.append(fallbackDetails.trim());
+        }
+        return sb.toString().trim();
     }
 
     private String resolveSeverity(String impactLevel, String changeType) {
@@ -796,23 +886,33 @@ public class DocDriftDetectionService implements DocDriftDetectionServicePort {
         // Ưu tiên gọi trực tiếp Google Gemini Cloud nếu AI Engine offline (Render production)
         if (geminiDirectClient != null && geminiDirectClient.isAvailable()) {
             try {
+                String currentDoc = "";
+                if (documentVersionRepository != null && item.documentId() != null) {
+                    currentDoc = documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(item.documentId())
+                            .map(DocumentVersionEntity::getContent)
+                            .orElse("");
+                }
+                String docExcerpt = currentDoc.length() > 3000 ? currentDoc.substring(0, 3000) : currentDoc;
                 String entityName = item.methodName() != null ? item.methodName() : item.className();
                 String diffSnippet = item.details() != null ? item.details() : "Diff for method: " + item.methodName();
-                String prompt = "Phân tích xem thay đổi mã nguồn sau có làm sai lệch (drift) tài liệu kỹ thuật hay không:\n"
-                        + "- Tên thực thể: " + entityName + "\n"
-                        + "- Diff mã nguồn: " + diffSnippet + "\n"
-                        + "Trả về 1 nhận định ngắn gọn (1-2 câu).";
+                String prompt = "So sánh mã nguồn và tài liệu kỹ thuật bên dưới. Nếu có sai lệch thực sự hãy bắt đầu dòng bằng 'DRIFT:', nếu tài liệu vẫn đúng/khớp hãy bắt đầu bằng 'NO_DRIFT:'. Sau đó giải thích ngắn gọn 1-2 câu bằng tiếng Việt.\n"
+                        + "- Thực thể: " + entityName + "\n"
+                        + "- Mã nguồn / Diff:\n" + diffSnippet + "\n"
+                        + "- Tài liệu hiện tại:\n" + docExcerpt;
                 var geminiEval = geminiDirectClient.callGemini(null, prompt, 0.2);
                 if (geminiEval.isPresent()) {
+                    String raw = geminiEval.get().trim();
+                    boolean isNoDrift = raw.toUpperCase(Locale.ROOT).startsWith("NO_DRIFT");
+                    String explanation = raw.replaceFirst("(?i)^(?:NO_DRIFT|DRIFT)\\s*[:\\-]?\\s*", "").trim();
                     return AiDriftAnalyzeResponseDto.builder()
                             .status("success")
                             .mode("gemini_cloud")
                             .entity_name(entityName)
-                            .is_drifted(true)
-                            .drift_score(0.85)
-                            .severity("MEDIUM")
-                            .classification("SEMANTIC_DRIFT")
-                            .explanation(geminiEval.get())
+                            .is_drifted(!isNoDrift)
+                            .drift_score(isNoDrift ? 0.1 : 0.65)
+                            .severity(isNoDrift ? "LOW" : "MEDIUM")
+                            .classification("SEMANTIC")
+                            .explanation(explanation.isEmpty() ? raw : explanation)
                             .model_used("gemini-3.1-flash-lite")
                             .build();
                 }

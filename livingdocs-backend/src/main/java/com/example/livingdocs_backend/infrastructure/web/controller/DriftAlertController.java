@@ -113,12 +113,12 @@ public class DriftAlertController {
     }
 
     @GetMapping
-    @Operation(summary = "Lấy danh sách tất cả cảnh báo sai lệch tài liệu từ CSDL")
-    public ResponseEntity<List<DocumentChangeAlertEntity>> listAll(
+    @Operation(summary = "Lấy danh sách tất cả cảnh báo sai lệch tài liệu từ CSDL (kèm dữ liệu tài liệu, PR và mã nguồn thật)")
+    public ResponseEntity<List<Map<String, Object>>> listAll(
             @RequestParam(required = false) Long repositoryId,
             @RequestParam(required = false) String status
     ) {
-        return ResponseEntity.ok(driftAlertService.findAll(repositoryId, status));
+        return ResponseEntity.ok(driftAlertService.findAllEnriched(repositoryId, status));
     }
 
     @GetMapping("/summary")

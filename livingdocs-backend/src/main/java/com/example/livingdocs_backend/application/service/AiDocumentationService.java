@@ -695,6 +695,23 @@ public class AiDocumentationService implements AiDocumentationServicePort {
         }
 
         List<DocCodeLinkEntity> saved = docCodeLinkRepository.saveAll(linksToSave);
+        if (codeEntityRepository != null && context.dbEntities != null && !context.dbEntities.isEmpty()) {
+            List<CodeEntity> toMarkDocumented = new ArrayList<>();
+            for (CodeEntity entity : context.dbEntities) {
+                if (entity.getEntityId() != null && !"DOCUMENTED".equalsIgnoreCase(entity.getDocStatus())) {
+                    entity.setDocStatus("DOCUMENTED");
+                    toMarkDocumented.add(entity);
+                }
+            }
+            if (!toMarkDocumented.isEmpty()) {
+                try {
+                    codeEntityRepository.saveAll(toMarkDocumented);
+                } catch (Exception ex) {
+                    log.warn("[AiDocService] Không thể cập nhật doc_status=DOCUMENTED cho {} thực thể: {}",
+                            toMarkDocumented.size(), ex.getMessage());
+                }
+            }
+        }
         log.info("[AiDocService] Đã lưu {} liên kết vào bảng doc_code_links cho documentId={} (scope={})",
                 saved.size(), documentId, scope);
         return saved.size();

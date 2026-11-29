@@ -627,49 +627,104 @@ function CanhBaoSaiLechContent() {
       }
 
       if (realAlerts.length > 0) {
-        const mapped: DriftAlertItem[] = realAlerts.map((item, idx) => ({
-          id: item.alertId || item.id || idx + 1,
-          documentId: item.documentId || item.docId || undefined,
-          docTitle: item.methodName
-            ? `Tài liệu API phương thức ${item.methodName}()`
-            : item.filePath
-            ? `Cảnh báo sai lệch ${item.filePath}`
-            : `Cảnh báo trôi dạt #${item.alertId || idx + 1}`,
-          docPath: item.filePath || (item.documentId ? `/docs/item-${item.documentId}.md` : "/docs/api/service.md"),
-          repo: item.repoId || item.repositoryId ? `repository-${item.repoId || item.repositoryId}` : "livingdocs-backend",
-          classification: item.classification === "SIGNATURE" || item.changeType === "SIGNATURE"
-            ? "SIGNATURE"
-            : item.classification === "REFERENCE" || item.changeType === "REFERENCE"
-            ? "REFERENCE"
-            : "SEMANTIC",
-          pr: {
-            number: item.prNumber || (item.sourcePrId ? Number(item.sourcePrId) : 100 + idx),
-            title: `Cập nhật mã nguồn Git (${item.sourceCommit ? item.sourceCommit.substring(0, 7) : "commit"})`,
-            branch: "main",
-            author: "git-runner",
-            mergedAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString("vi-VN") : "Gần đây",
-          },
-          daysStale: 1,
-          affectedFiles: [item.filePath || "SourceCode.java"],
-          severity: (item.severity?.toLowerCase() as SeverityType) || "medium",
-          status: (item.status as any) || "OPEN",
-          driftReason: item.details || `Phát hiện thay đổi trong ${item.methodName || item.filePath || "code"}: mã nguồn đã có sự khác biệt so với tài liệu hiện hành.`,
-          aiSuggestion: "Đồng bộ lại tài liệu kỹ thuật cho khớp với phiên bản mã nguồn mới nhất.",
-          codeDiff: {
-            fileName: item.filePath || "SourceCode.java",
-            oldCode: item.diffSnippet
-              ? (item.diffSnippet.split("\n").filter((l: string) => l.startsWith("-") || (!l.startsWith("+") && !l.startsWith("@@"))).map((l: string) => l.startsWith("-") ? l.substring(1) : l).join("\n") || `// Phiên bản cũ:\n${item.oldSignature || item.diffSnippet}`)
-              : (item.oldSignature ? `// Chữ ký hàm cũ:\n${item.oldSignature}` : `// Phiên bản trước khi cập nhật:\n// Phương thức: ${item.methodName || "N/A"}\n// File: ${item.filePath || "N/A"}\n// Chưa đồng bộ với PR mới`),
-            newCode: item.diffSnippet
-              ? (item.diffSnippet.split("\n").filter((l: string) => l.startsWith("+") || (!l.startsWith("-") && !l.startsWith("@@"))).map((l: string) => l.startsWith("+") ? l.substring(1) : l).join("\n") || `// Phiên bản mới:\n${item.newSignature || item.diffSnippet}`)
-              : (item.newSignature ? `// Chữ ký hàm mới:\n${item.newSignature}` : `// Phiên bản mới đã merge:\n// Chi tiết: ${item.details || "Mã nguồn đã thay đổi."}`),
-          },
-          docDiff: {
-            sectionTitle: `Mục: ${item.methodName || "Đặc tả kỹ thuật"}`,
-            outdatedContent: `### Đặc tả hiện tại trong tài liệu\n- Đường dẫn: ${item.filePath || "N/A"}\n- Trạng thái: Đã bị trôi dạt (Drifted)`,
-            suggestedContent: `### Đặc tả cập nhật mới do AI đề xuất\n- Đường dẫn: ${item.filePath || "N/A"}\n- Cập nhật theo thay đổi từ commit / PR mới nhất.`,
-          },
-        }));
+        const mapped: DriftAlertItem[] = realAlerts.map((item, idx) => {
+          const alertId = item.alertId || item.id || idx + 1;
+          const realPrNumber = item.prNumber ?? (item.sourcePrId ? Number(item.sourcePrId) : null);
+          const realFilePath = item.filePath || item.documentPath || "";
+          const realMethod = item.methodName || "";
+          const realRepo = item.repoFullName || (item.repoId || item.repositoryId ? `Repository #${item.repoId || item.repositoryId}` : "");
+          const realDaysStale = item.createdAt
+            ? Math.max(0, Math.floor((Date.now() - new Date(item.createdAt).getTime()) / 86400000))
+            : 0;
+
+          const rawDiff = typeof item.diffSnippet === "string" ? item.diffSnippet.trim() : "";
+          const diffLines = rawDiff ? rawDiff.split("\n") : [];
+          const hasUnifiedMarkers = diffLines.some((l: string) => l.startsWith("-") || l.startsWith("+"));
+
+          const oldCode = rawDiff
+            ? (hasUnifiedMarkers
+                ? diffLines
+                    .filter((l: string) => l.startsWith("-") || (!l.startsWith("+") && !l.startsWith("@@")))
+                    .map((l: string) => (l.startsWith("-") ? l.substring(1).trimStart() : l))
+                    .join("\n")
+                    .trim() || "(Không có dòng mã cũ bị xóa — thay đổi dạng bổ sung mới)"
+                : rawDiff)
+            : item.oldSignature
+            ? item.oldSignature
+            : "(Chưa có bản ghi code cũ từ Git diff cho cảnh báo này)";
+
+          const newCode = rawDiff
+            ? (hasUnifiedMarkers
+                ? diffLines
+                    .filter((l: string) => l.startsWith("+") || (!l.startsWith("-") && !l.startsWith("@@")))
+                    .map((l: string) => (l.startsWith("+") ? l.substring(1).trimStart() : l))
+                    .join("\n")
+                    .trim() || rawDiff
+                : rawDiff)
+            : item.newSignature
+            ? item.newSignature
+            : item.details || "(Chưa có đoạn code mới từ Git diff)";
+
+          const currentDocContent = typeof item.currentDocContent === "string" && item.currentDocContent.trim()
+            ? item.currentDocContent.trim()
+            : "";
+          const draftDocContent = typeof item.draftDocContent === "string" && item.draftDocContent.trim()
+            ? item.draftDocContent.trim()
+            : "";
+          const aiSuggestionText = item.aiExplanation
+            || (realMethod
+              ? `Rà soát và cập nhật đặc tả cho \`${realMethod}\` trong tài liệu cho khớp với mã nguồn mới nhất.`
+              : "Rà soát và đồng bộ lại tài liệu kỹ thuật cho khớp với mã nguồn mới nhất.");
+
+          return {
+            id: alertId,
+            documentId: item.documentId || item.docId || undefined,
+            docTitle: item.documentTitle
+              || (realMethod
+                ? `Tài liệu phương thức ${realMethod}()`
+                : realFilePath
+                ? `Cảnh báo sai lệch ${realFilePath}`
+                : `Cảnh báo trôi dạt #${alertId}`),
+            docPath: item.documentPath || realFilePath || "",
+            repo: realRepo,
+            classification: item.classification === "SIGNATURE" || item.changeType === "SIGNATURE"
+              ? "SIGNATURE"
+              : item.classification === "REFERENCE" || item.changeType === "REFERENCE"
+              ? "REFERENCE"
+              : "SEMANTIC",
+            pr: realPrNumber
+              ? {
+                  number: realPrNumber,
+                  title: item.prTitle
+                    || (item.sourceCommit ? `Pull Request #${realPrNumber} (${item.sourceCommit.substring(0, 7)})` : `Pull Request #${realPrNumber}`),
+                  branch: item.prBranch || "—",
+                  author: item.prAuthor || "GitHub",
+                  mergedAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString("vi-VN") : "—",
+                }
+              : null,
+            daysStale: realDaysStale,
+            affectedFiles: realFilePath ? [realFilePath] : [],
+            severity: (item.severity?.toLowerCase() as SeverityType) || "medium",
+            status: (item.status as any) || "OPEN",
+            driftReason: item.details || `Phát hiện sai lệch trong ${realMethod || realFilePath || "mã nguồn liên kết"}.`,
+            aiSuggestion: aiSuggestionText,
+            codeDiff: {
+              fileName: realFilePath || "Chưa gắn file mã nguồn",
+              oldCode,
+              newCode,
+            },
+            docDiff: {
+              sectionTitle: realMethod
+                ? `Thực thể liên quan: ${realMethod}`
+                : item.documentTitle || "Nội dung tài liệu hiện tại",
+              outdatedContent: currentDocContent || "(Tài liệu hiện chưa có nội dung phiên bản trong cơ sở dữ liệu)",
+              suggestedContent: draftDocContent
+                || (currentDocContent
+                  ? `${currentDocContent}\n\n---\n> **Cần cập nhật theo cảnh báo #${alertId}:** ${aiSuggestionText}`
+                  : aiSuggestionText),
+            },
+          };
+        });
         setAlerts(mapped);
         if (targetAlertId) {
           const found = mapped.find((a) => a.id === targetAlertId);

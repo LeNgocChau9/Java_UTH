@@ -6,10 +6,21 @@ import com.example.livingdocs_backend.application.dto.DriftAlertResponse;
 import com.example.livingdocs_backend.application.dto.DriftAlertSummaryResponse;
 import com.example.livingdocs_backend.application.port.AuditServicePort;
 import com.example.livingdocs_backend.domain.model.AuditAction;
+import com.example.livingdocs_backend.infrastructure.persistence.entity.CodeEntityJpaEntity;
+import com.example.livingdocs_backend.infrastructure.persistence.entity.DocCodeLinkEntity;
 import com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity;
 import com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentEntity;
+import com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentVersionEntity;
+import com.example.livingdocs_backend.infrastructure.persistence.entity.DriftAlertEntity;
+import com.example.livingdocs_backend.infrastructure.persistence.entity.PullRequestEntity;
+import com.example.livingdocs_backend.infrastructure.persistence.entity.RepositoryEntity;
+import com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataCodeEntityRepository;
+import com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocCodeLinkRepository;
 import com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocumentChangeAlertRepository;
 import com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocumentRepository;
+import com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocumentVersionRepository;
+import com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataPullRequestRepository;
+import com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataRepositoryRepository;
 import com.example.livingdocs_backend.infrastructure.security.TenantAccessService;
 import com.example.livingdocs_backend.infrastructure.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
@@ -21,9 +32,16 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -38,11 +56,30 @@ public class DriftAlertService {
     private final SpringDataDocumentRepository documentRepository;
     private final AuditServicePort auditServicePort;
 
+    private static final Pattern FILE_PATH_PATTERN = Pattern.compile("(?:tại\\s+['`]([^'`]+)['`]|tại file\\s+['`]([^'`]+)['`]|File:\\s*([^\\s\\n]+)|\\(([^()]*\\.[a-zA-Z0-9]{1,8})\\))");
+    private static final Pattern METHOD_NAME_PATTERN = Pattern.compile("(?:hàm\\s+['`]([^'`]+)['`]|Thực thể mã nguồn\\s+['`]([^'`]+)['`]|thực thể\\s+['`]([^'`]+)['`]|Phương thức:\\s*([^\\s\\n]+))");
+    private static final int MAX_DOC_CONTENT_CHARS = 6000;
+
     @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.persistence.repository.JpaDriftAlertRepository jpaDriftAlertRepository;
 
     @Autowired(required = false)
     private TenantAccessService tenantAccessService;
+
+    @Autowired(required = false)
+    private SpringDataRepositoryRepository repositoryRepository;
+
+    @Autowired(required = false)
+    private SpringDataPullRequestRepository pullRequestRepository;
+
+    @Autowired(required = false)
+    private SpringDataDocCodeLinkRepository docCodeLinkRepository;
+
+    @Autowired(required = false)
+    private SpringDataDocumentVersionRepository documentVersionRepository;
+
+    @Autowired(required = false)
+    private SpringDataCodeEntityRepository codeEntityRepository;
 
     @Transactional(readOnly = true)
     public List<DocumentChangeAlertEntity> findAll(Long repositoryId, String status) {
@@ -69,6 +106,243 @@ public class DriftAlertService {
             return alertRepository.findByStatusIgnoreCase(status.trim());
         }
         return alertRepository.findAll();
+    }
+
+    /**
+     * Trả về danh sách cảnh báo trôi dạt kèm dữ liệu thật từ documents, document_versions,
+     * repositories, pull_requests, doc_code_links, code_entities và drift_alerts để UI không phải hardcode dữ liệu giả.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> findAllEnriched(Long repositoryId, String status) {
+        List<DocumentChangeAlertEntity> rawAlerts = findAll(repositoryId, status);
+        if (rawAlerts == null || rawAlerts.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<DocumentChangeAlertEntity> sorted = rawAlerts.stream()
+                .sorted((a, b) -> {
+                    Instant t1 = a.getCreatedAt() != null ? a.getCreatedAt() : Instant.EPOCH;
+                    Instant t2 = b.getCreatedAt() != null ? b.getCreatedAt() : Instant.EPOCH;
+                    int cmp = t2.compareTo(t1);
+                    if (cmp != 0) return cmp;
+                    Long id1 = a.getAlertId() != null ? a.getAlertId() : 0L;
+                    Long id2 = b.getAlertId() != null ? b.getAlertId() : 0L;
+                    return id2.compareTo(id1);
+                })
+                .toList();
+
+        Set<Long> docIds = new HashSet<>();
+        Set<Long> repoIds = new HashSet<>();
+        Set<Long> prIds = new HashSet<>();
+        Set<Long> draftVersionIds = new HashSet<>();
+        for (DocumentChangeAlertEntity a : sorted) {
+            if (a.getDocumentId() != null) docIds.add(a.getDocumentId());
+            if (a.getRepositoryId() != null) repoIds.add(a.getRepositoryId());
+            if (a.getSourcePrId() != null) prIds.add(a.getSourcePrId());
+            if (a.getDraftVersionId() != null) draftVersionIds.add(a.getDraftVersionId());
+        }
+
+        Map<Long, DocumentEntity> docById = new HashMap<>();
+        if (documentRepository != null && !docIds.isEmpty()) {
+            documentRepository.findAllById(docIds).forEach(d -> docById.put(d.getDocId(), d));
+        }
+
+        Map<Long, RepositoryEntity> repoById = new HashMap<>();
+        if (repositoryRepository != null && !repoIds.isEmpty()) {
+            repositoryRepository.findAllById(repoIds).forEach(r -> repoById.put(r.getRepositoryId(), r));
+        }
+
+        Map<Long, PullRequestEntity> prById = new HashMap<>();
+        if (pullRequestRepository != null && !prIds.isEmpty()) {
+            pullRequestRepository.findAllById(prIds).forEach(p -> prById.put(p.getPrId(), p));
+        }
+
+        Map<Long, String> latestDocContentByDocId = new HashMap<>();
+        Map<Long, String> draftContentByVersionId = new HashMap<>();
+        if (documentVersionRepository != null) {
+            for (Long docId : docIds) {
+                documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(docId)
+                        .map(DocumentVersionEntity::getContent)
+                        .ifPresent(c -> latestDocContentByDocId.put(docId, truncate(c, MAX_DOC_CONTENT_CHARS)));
+            }
+            if (!draftVersionIds.isEmpty()) {
+                documentVersionRepository.findAllById(draftVersionIds)
+                        .forEach(v -> draftContentByVersionId.put(v.getVersionId(), truncate(v.getContent(), MAX_DOC_CONTENT_CHARS)));
+            }
+        }
+
+        Map<Long, List<DocCodeLinkEntity>> linksByDocId = new HashMap<>();
+        Set<Long> linkedEntityIds = new HashSet<>();
+        if (docCodeLinkRepository != null) {
+            for (Long docId : docIds) {
+                List<DocCodeLinkEntity> links = docCodeLinkRepository.findByDocumentId(docId);
+                if (links != null && !links.isEmpty()) {
+                    linksByDocId.put(docId, links);
+                    for (DocCodeLinkEntity l : links) {
+                        if (l.getEntityId() != null) linkedEntityIds.add(l.getEntityId());
+                    }
+                }
+            }
+        }
+
+        Map<Long, CodeEntityJpaEntity> entityById = new HashMap<>();
+        if (codeEntityRepository != null && !linkedEntityIds.isEmpty()) {
+            codeEntityRepository.findAllById(linkedEntityIds).forEach(e -> entityById.put(e.getEntityId(), e));
+        }
+
+        Map<Long, List<DriftAlertEntity>> ciAlertsByRepoId = new HashMap<>();
+        if (jpaDriftAlertRepository != null) {
+            for (Long rId : repoIds) {
+                List<DriftAlertEntity> list = jpaDriftAlertRepository.findByRepoId(rId);
+                if (list != null && !list.isEmpty()) {
+                    ciAlertsByRepoId.put(rId, list);
+                }
+            }
+        }
+
+        return sorted.stream().map(a -> {
+            DocumentEntity doc = a.getDocumentId() != null ? docById.get(a.getDocumentId()) : null;
+            RepositoryEntity repo = a.getRepositoryId() != null ? repoById.get(a.getRepositoryId()) : null;
+            PullRequestEntity pr = a.getSourcePrId() != null ? prById.get(a.getSourcePrId()) : null;
+            List<DocCodeLinkEntity> docLinks = a.getDocumentId() != null
+                    ? linksByDocId.getOrDefault(a.getDocumentId(), Collections.emptyList())
+                    : Collections.emptyList();
+
+            DriftAlertEntity matchedCi = findMatchingCiAlert(a, ciAlertsByRepoId.get(a.getRepositoryId()), pr);
+            String parsedFile = extractFirstGroup(FILE_PATH_PATTERN, a.getDetails());
+            String parsedMethod = extractFirstGroup(METHOD_NAME_PATTERN, a.getDetails());
+
+            String filePath = firstRealText(
+                    matchedCi != null && !"src/main/java".equals(matchedCi.getFilePath()) ? matchedCi.getFilePath() : null,
+                    parsedFile,
+                    docLinks.stream().map(DocCodeLinkEntity::getFilePath).filter(s -> s != null && !s.isBlank()).findFirst().orElse(null),
+                    doc != null ? doc.getTargetPath() : null
+            );
+
+            String methodName = firstRealText(
+                    matchedCi != null ? matchedCi.getMethodName() : null,
+                    parsedMethod,
+                    docLinks.stream()
+                            .map(l -> l.getMethodName() != null && !l.getMethodName().isBlank() ? l.getMethodName() : l.getClassName())
+                            .filter(s -> s != null && !s.isBlank())
+                            .findFirst()
+                            .orElse(null)
+            );
+
+            String diffSnippet = null;
+            if (matchedCi != null && matchedCi.getDiffSnippet() != null && !matchedCi.getDiffSnippet().isBlank()
+                    && !matchedCi.getDiffSnippet().equals(a.getDetails())) {
+                diffSnippet = matchedCi.getDiffSnippet();
+            }
+            if (diffSnippet == null) {
+                StringBuilder sigBuilder = new StringBuilder();
+                for (DocCodeLinkEntity link : docLinks) {
+                    if (link.getEntityId() != null) {
+                        CodeEntityJpaEntity ce = entityById.get(link.getEntityId());
+                        if (ce != null && ce.getSignature() != null && !ce.getSignature().isBlank()) {
+                            if (!sigBuilder.isEmpty()) sigBuilder.append("\n");
+                            sigBuilder.append("// ").append(ce.getFilePath() != null ? ce.getFilePath() : "")
+                                    .append(ce.getStartLine() != null ? ":" + ce.getStartLine() : "")
+                                    .append("\n+ ").append(ce.getSignature());
+                        }
+                    }
+                }
+                if (!sigBuilder.isEmpty()) {
+                    diffSnippet = sigBuilder.toString();
+                }
+            }
+
+            String aiExplanation = extractAiExplanation(a.getDetails());
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("alertId", a.getAlertId());
+            row.put("documentId", a.getDocumentId());
+            row.put("repositoryId", a.getRepositoryId());
+            row.put("classification", a.getClassification());
+            row.put("severity", a.getSeverity());
+            row.put("status", a.getStatus());
+            row.put("sourceCommit", a.getSourceCommit());
+            row.put("sourcePrId", a.getSourcePrId());
+            row.put("details", a.getDetails());
+            row.put("draftVersionId", a.getDraftVersionId());
+            row.put("createdAt", a.getCreatedAt());
+            row.put("resolvedAt", a.getResolvedAt());
+
+            row.put("documentTitle", doc != null ? doc.getTitle() : null);
+            row.put("documentPath", doc != null ? doc.getTargetPath() : null);
+            row.put("repoFullName", repo != null ? repo.getRepoFullName() : null);
+            row.put("filePath", filePath);
+            row.put("methodName", methodName);
+            row.put("diffSnippet", diffSnippet);
+            row.put("aiExplanation", aiExplanation);
+            row.put("currentDocContent", a.getDocumentId() != null ? latestDocContentByDocId.get(a.getDocumentId()) : null);
+            row.put("draftDocContent", a.getDraftVersionId() != null ? draftContentByVersionId.get(a.getDraftVersionId()) : null);
+
+            if (pr != null) {
+                row.put("prNumber", pr.getPrNumber());
+                row.put("prTitle", pr.getTitle());
+                row.put("prBranch", pr.getHeadBranch());
+                row.put("prAuthor", pr.getAuthorUsername());
+            } else if (matchedCi != null && matchedCi.getPrNumber() != null) {
+                row.put("prNumber", matchedCi.getPrNumber());
+            }
+
+            return row;
+        }).toList();
+    }
+
+    private static DriftAlertEntity findMatchingCiAlert(
+            DocumentChangeAlertEntity alert,
+            List<DriftAlertEntity> candidates,
+            PullRequestEntity pr) {
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+        Integer targetPr = pr != null ? pr.getPrNumber() : (alert.getSourcePrId() != null ? alert.getSourcePrId().intValue() : null);
+        for (DriftAlertEntity da : candidates) {
+            boolean sameDoc = alert.getDocumentId() != null && Objects.equals(alert.getDocumentId(), da.getDocumentId());
+            boolean samePr = targetPr != null && Objects.equals(targetPr, da.getPrNumber());
+            if (sameDoc && (targetPr == null || samePr)) {
+                return da;
+            }
+        }
+        return null;
+    }
+
+    private static String extractFirstGroup(Pattern pattern, String text) {
+        if (text == null || text.isBlank()) return null;
+        Matcher m = pattern.matcher(text);
+        if (m.find()) {
+            for (int i = 1; i <= m.groupCount(); i++) {
+                String g = m.group(i);
+                if (g != null && !g.isBlank()) return g.trim();
+            }
+        }
+        return null;
+    }
+
+    private static String extractAiExplanation(String details) {
+        if (details == null || details.isBlank()) return null;
+        for (String marker : List.of("| AI Giải thích:", "| AI Phân tích:")) {
+            int idx = details.indexOf(marker);
+            if (idx >= 0) {
+                String part = details.substring(idx + marker.length()).trim();
+                if (!part.isBlank()) return part;
+            }
+        }
+        return null;
+    }
+
+    private static String firstRealText(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isBlank()) return v.trim();
+        }
+        return null;
+    }
+
+    private static String truncate(String text, int maxLen) {
+        if (text == null || text.length() <= maxLen) return text;
+        return text.substring(0, maxLen) + "\n... (đã rút gọn)";
     }
 
     @Transactional(readOnly = true)

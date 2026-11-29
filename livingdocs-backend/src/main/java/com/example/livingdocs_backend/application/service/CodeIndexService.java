@@ -367,6 +367,7 @@ public class CodeIndexService implements CodeIndexServicePort {
         // 1. Thu thập liên kết từ bảng doc_code_links theo đúng phạm vi repo/workspace để đối chiếu
         Set<String> documentedKeys = new HashSet<>();
         Set<Long> documentedEntityIds = new HashSet<>();
+        Set<String> documentedFilePaths = new HashSet<>();
         if (docCodeLinkRepository != null) {
             try {
                 List<DocCodeLinkEntity> scopedLinks;
@@ -382,12 +383,17 @@ public class CodeIndexService implements CodeIndexServicePort {
                         if (link.getEntityId() != null) {
                             documentedEntityIds.add(link.getEntityId());
                         }
-                        String fp = link.getFilePath() != null ? link.getFilePath().trim() : "";
+                        String fp = normalizeEntityPath(link.getFilePath());
                         String cn = link.getClassName() != null ? link.getClassName().trim() : "";
                         String mn = link.getMethodName() != null ? link.getMethodName().trim() : "";
                         documentedKeys.add(fp + "#" + cn + "#" + mn);
-                        if (!mn.isEmpty()) {
-                            documentedKeys.add(fp + "#" + cn + "#");
+                        if (mn.isEmpty()) {
+                            if (!cn.isEmpty()) {
+                                documentedKeys.add(fp + "#" + cn + "#");
+                            }
+                            if (!fp.isEmpty() && (link.getEntityId() == null || cn.isEmpty())) {
+                                documentedFilePaths.add(fp);
+                            }
                         }
                     }
                 }
@@ -396,7 +402,7 @@ public class CodeIndexService implements CodeIndexServicePort {
             }
         }
 
-        int totalEntities = allEntities.size();
+        int totalEntities = 0;
         int documentedCount = 0;
         int classGaps = 0;
         int interfaceGaps = 0;
@@ -406,19 +412,29 @@ public class CodeIndexService implements CodeIndexServicePort {
         List<DocumentationGapDto> filteredGaps = new ArrayList<>();
 
         for (CodeEntity e : allEntities) {
-            boolean isDoc = isEntityDocumented(e, documentedEntityIds, documentedKeys);
+            String rawType = e.getEntityType() != null ? e.getEntityType().toUpperCase() : "UNKNOWN";
+            // Bỏ qua FIELD (thuộc tính nhỏ trong class/DTO) để tổng số khớp 3 nhóm Class / Interface / Phương thức
+            if ("FIELD".equals(rawType)) {
+                continue;
+            }
+            totalEntities++;
+
+            boolean isDoc = isEntityDocumented(e, documentedEntityIds, documentedKeys, documentedFilePaths);
             if (isDoc) {
                 documentedCount++;
                 continue;
             }
 
             // Thực thể này chưa có tài liệu tương ứng -> Gaps
-            String rawType = e.getEntityType() != null ? e.getEntityType().toUpperCase() : "UNKNOWN";
-            if ("CLASS".equals(rawType)) {
+            boolean isClassGroup = "CLASS".equals(rawType) || "RECORD".equals(rawType) || "STRUCT".equals(rawType) || "ENUM".equals(rawType);
+            boolean isInterfaceGroup = "INTERFACE".equals(rawType) || "TRAIT".equals(rawType);
+            boolean isMethodGroup = "METHOD".equals(rawType) || "CONSTRUCTOR".equals(rawType) || "FUNCTION".equals(rawType);
+
+            if (isClassGroup) {
                 classGaps++;
-            } else if ("INTERFACE".equals(rawType)) {
+            } else if (isInterfaceGroup) {
                 interfaceGaps++;
-            } else if ("METHOD".equals(rawType) || "CONSTRUCTOR".equals(rawType)) {
+            } else if (isMethodGroup) {
                 methodGaps++;
             }
 
@@ -429,7 +445,13 @@ public class CodeIndexService implements CodeIndexServicePort {
             // a) Bộ lọc loại phần tử (CLASS, INTERFACE, METHOD)
             if (StringUtils.hasText(entityType) && !"ALL".equalsIgnoreCase(entityType.trim())) {
                 String targetType = entityType.trim().toUpperCase();
-                if (!targetType.equalsIgnoreCase(rawType)) {
+                boolean typeMatched = switch (targetType) {
+                    case "CLASS" -> isClassGroup;
+                    case "INTERFACE" -> isInterfaceGroup;
+                    case "METHOD" -> isMethodGroup;
+                    default -> targetType.equalsIgnoreCase(rawType);
+                };
+                if (!typeMatched) {
                     continue;
                 }
             }
@@ -1504,26 +1526,41 @@ public class CodeIndexService implements CodeIndexServicePort {
         return null;
     }
 
-    private boolean isEntityDocumented(CodeEntity e, Set<Long> documentedEntityIds, Set<String> documentedKeys) {
-        if ("UNDOCUMENTED".equalsIgnoreCase(e.getDocStatus())) {
-            return false;
-        }
+    private boolean isEntityDocumented(
+            CodeEntity e,
+            Set<Long> documentedEntityIds,
+            Set<String> documentedKeys,
+            Set<String> documentedFilePaths) {
         if ("DOCUMENTED".equalsIgnoreCase(e.getDocStatus())) {
             return true;
         }
         if (e.getEntityId() != null && documentedEntityIds.contains(e.getEntityId())) {
             return true;
         }
-        String fp = e.getFilePath() != null ? e.getFilePath().trim() : "";
+        String fp = normalizeEntityPath(e.getFilePath());
+        if (!fp.isEmpty() && documentedFilePaths.contains(fp)) {
+            return true;
+        }
         String cn = e.getClassName() != null ? e.getClassName().trim() : "";
         String mn = e.getMethodName() != null ? e.getMethodName().trim() : "";
         if (documentedKeys.contains(fp + "#" + cn + "#" + mn)) {
             return true;
         }
-        if (mn.isEmpty() && documentedKeys.contains(fp + "#" + cn + "#")) {
+        if (!cn.isEmpty() && documentedKeys.contains(fp + "#" + cn + "#")) {
             return true;
         }
         return false;
+    }
+
+    private static String normalizeEntityPath(String filePath) {
+        if (filePath == null) {
+            return "";
+        }
+        String normalized = filePath.trim().replace('\\', '/');
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        return normalized;
     }
 
     public static String extractPackage(String filePath) {
