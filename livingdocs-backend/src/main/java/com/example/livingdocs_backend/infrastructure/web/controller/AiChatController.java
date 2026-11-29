@@ -98,6 +98,10 @@ public class AiChatController {
                 workspaceId = docWorkspaceId;
             }
         }
+        // Admin ở chế độ "Tất cả doanh nghiệp" (effectiveWorkspaceId == null) dùng doanh nghiệp gốc của Admin để Text-to-SQL luôn có phạm vi hợp lệ
+        if (workspaceId == null && actor.isAdmin()) {
+            workspaceId = actor.getWorkspaceId() != null ? actor.getWorkspaceId() : 1L;
+        }
 
         ChatEnqueueResponse response = chatQueueService.enqueueMessage(
                 actor.getUserId(),
