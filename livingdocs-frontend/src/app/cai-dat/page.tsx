@@ -31,6 +31,8 @@ import {
   Clock,
   ShieldCheck,
   Play,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { apiClient } from "@/services/apiClient";
 import {
@@ -150,6 +152,7 @@ export default function CaiDatPage() {
   const [integrationFeedback, setIntegrationFeedback] = useState<
     Record<string, { type: "success" | "error"; text: string }>
   >({});
+  const [revealedWebhookFields, setRevealedWebhookFields] = useState<Record<string, boolean>>({});
 
   // State CI/CD Tokens & GitHub Actions Generator
   const [ciTokens, setCiTokens] = useState<CiTokenItem[]>([]);
@@ -1636,16 +1639,46 @@ jobs:
                           <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
                             Webhook URL
                           </label>
-                          <input
-                            type="url"
-                            className="ld-input"
-                            style={{ width: "100%", height: 38, fontSize: 13 }}
-                            value={item.webhookUrl || ""}
-                            onChange={(e) =>
-                              updateIntegrationField(item.provider, { webhookUrl: e.target.value })
-                            }
-                            placeholder={meta.placeholderUrl}
-                          />
+                          <div style={{ position: "relative" }}>
+                            <input
+                              type={revealedWebhookFields[`${item.provider}:url`] ? "url" : "password"}
+                              autoComplete="off"
+                              className="ld-input"
+                              style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                              value={item.webhookUrl || ""}
+                              onChange={(e) =>
+                                updateIntegrationField(item.provider, { webhookUrl: e.target.value })
+                              }
+                              placeholder={meta.placeholderUrl}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevealedWebhookFields((prev) => ({
+                                  ...prev,
+                                  [`${item.provider}:url`]: !prev[`${item.provider}:url`],
+                                }))
+                              }
+                              title={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
+                              aria-label={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
+                              style={{
+                                position: "absolute",
+                                right: 8,
+                                top: "50%",
+                                transform: "translateY(-50%)",
+                                border: "none",
+                                background: "transparent",
+                                color: "#64748b",
+                                cursor: "pointer",
+                                padding: 4,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              {revealedWebhookFields[`${item.provider}:url`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                            </button>
+                          </div>
                         </div>
 
                         {item.provider === "CUSTOM_WEBHOOK" && (
@@ -1653,16 +1686,46 @@ jobs:
                             <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
                               HMAC Secret (tùy chọn — ký header X-LivingDocs-Signature)
                             </label>
-                            <input
-                              type="password"
-                              className="ld-input"
-                              style={{ width: "100%", height: 38, fontSize: 13 }}
-                              value={item.secret || ""}
-                              onChange={(e) =>
-                                updateIntegrationField(item.provider, { secret: e.target.value })
-                              }
-                              placeholder="Nhập chuỗi bí mật HMAC..."
-                            />
+                            <div style={{ position: "relative" }}>
+                              <input
+                                type={revealedWebhookFields[`${item.provider}:secret`] ? "text" : "password"}
+                                autoComplete="off"
+                                className="ld-input"
+                                style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                value={item.secret || ""}
+                                onChange={(e) =>
+                                  updateIntegrationField(item.provider, { secret: e.target.value })
+                                }
+                                placeholder="Nhập chuỗi bí mật HMAC..."
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedWebhookFields((prev) => ({
+                                    ...prev,
+                                    [`${item.provider}:secret`]: !prev[`${item.provider}:secret`],
+                                  }))
+                                }
+                                title={revealedWebhookFields[`${item.provider}:secret`] ? "Ẩn HMAC Secret" : "Hiện HMAC Secret"}
+                                aria-label={revealedWebhookFields[`${item.provider}:secret`] ? "Ẩn HMAC Secret" : "Hiện HMAC Secret"}
+                                style={{
+                                  position: "absolute",
+                                  right: 8,
+                                  top: "50%",
+                                  transform: "translateY(-50%)",
+                                  border: "none",
+                                  background: "transparent",
+                                  color: "#64748b",
+                                  cursor: "pointer",
+                                  padding: 4,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                }}
+                              >
+                                {revealedWebhookFields[`${item.provider}:secret`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                              </button>
+                            </div>
                           </div>
                         )}
 
