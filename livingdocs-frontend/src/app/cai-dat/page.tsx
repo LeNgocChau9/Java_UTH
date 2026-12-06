@@ -1693,20 +1693,46 @@ jobs:
                               <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
                                 Telegram Chat ID
                               </label>
-                              <input
-                                type="text"
-                                autoComplete="off"
-                                className="ld-input"
-                                style={{ width: "100%", height: 38, fontSize: 13 }}
-                                value={item.channelName || ""}
-                                onChange={(e) =>
-                                  updateIntegrationField(item.provider, { channelName: e.target.value })
-                                }
-                                placeholder="-1001234567890 hoặc @ten_kenh"
-                              />
-                              <p style={{ fontSize: 11.5, color: "#64748b", margin: "4px 0 0 0" }}>
-                                Tạo bot qua <code>@BotFather</code> để lấy Token, thêm bot vào nhóm/kênh (hoặc bấm /start với bot) rồi nhập Chat ID.
-                              </p>
+                              <div style={{ position: "relative" }}>
+                                <input
+                                  type={revealedWebhookFields[`${item.provider}:chatId`] ? "text" : "password"}
+                                  autoComplete="off"
+                                  className="ld-input"
+                                  style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                  value={item.channelName || ""}
+                                  onChange={(e) =>
+                                    updateIntegrationField(item.provider, { channelName: e.target.value })
+                                  }
+                                  placeholder="-1001234567890 hoặc @ten_kenh"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedWebhookFields((prev) => ({
+                                      ...prev,
+                                      [`${item.provider}:chatId`]: !prev[`${item.provider}:chatId`],
+                                    }))
+                                  }
+                                  title={revealedWebhookFields[`${item.provider}:chatId`] ? "Ẩn Chat ID" : "Hiện Chat ID"}
+                                  aria-label={revealedWebhookFields[`${item.provider}:chatId`] ? "Ẩn Chat ID" : "Hiện Chat ID"}
+                                  style={{
+                                    position: "absolute",
+                                    right: 8,
+                                    top: "50%",
+                                    transform: "translateY(-50%)",
+                                    border: "none",
+                                    background: "transparent",
+                                    color: "#64748b",
+                                    cursor: "pointer",
+                                    padding: 4,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                  }}
+                                >
+                                  {revealedWebhookFields[`${item.provider}:chatId`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         ) : (
