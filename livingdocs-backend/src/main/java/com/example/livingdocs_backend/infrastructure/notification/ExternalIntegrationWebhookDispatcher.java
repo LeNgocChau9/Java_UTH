@@ -155,7 +155,7 @@ public class ExternalIntegrationWebhookDispatcher {
             data.put("commitSha", commitSha);
         }
 
-        String title = "Tài liệu đã được xuất bản (PUBLISHED)";
+        String title = "Tài liệu đã được xuất bản";
         String summary = String.format("Tài liệu \"%s\" (#%d) đã được phê duyệt và xuất bản chính thức.",
                 StringUtils.hasText(docTitle) ? docTitle : "Tài liệu #" + docId, docId);
 

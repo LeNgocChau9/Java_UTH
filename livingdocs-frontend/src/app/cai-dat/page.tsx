@@ -102,7 +102,7 @@ const WEBHOOK_PROVIDERS_META: Record<
 const WEBHOOK_EVENT_OPTIONS = [
   { key: "DRIFT_HIGH_CRITICAL", label: "Cảnh báo sai lệch mức HIGH / CRITICAL" },
   { key: "REVIEW_SUBMITTED", label: "Developer gửi tài liệu cho Staff duyệt" },
-  { key: "DOCUMENT_PUBLISHED", label: "Manager phê duyệt xuất bản (PUBLISHED)" },
+  { key: "DOCUMENT_PUBLISHED", label: "Manager phê duyệt xuất bản" },
 ];
 
 export default function CaiDatPage() {
@@ -916,7 +916,7 @@ jobs:
             }}
           >
             <ShieldAlert size={16} />
-            Chính sách Cập nhật (Policy Engine)
+            Chính sách Cập nhật
           </button>
         </div>
 
@@ -2222,7 +2222,7 @@ jobs:
                   </div>
                   <div>
                     <h2 style={{ fontSize: 16, fontWeight: 700, color: "#0f172a", margin: 0 }}>
-                      Engine Chính Sách Cập Nhật & Ngưỡng Drift (Policy Engine)
+                      Engine Chính Sách Cập Nhật & Ngưỡng Drift
                     </h2>
                     <p style={{ fontSize: 12, color: "#64748b", margin: "2px 0 0 0" }}>
                       Kích hoạt 2 bảng chính sách trong DB (<code>document_update_policies</code> & <code>document_change_policies</code>) để Webhook và Drift Pipeline tự động xử lý.
@@ -2478,7 +2478,7 @@ jobs:
                 <div style={{ marginBottom: 14 }}>
                   <h3 style={{ fontSize: 14, fontWeight: 700, color: "#1e1b4b", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
                     <ClipboardCheck size={16} className="text-indigo-600" />
-                    3. Mô Phỏng Đánh Giá Chính Sách (Policy Evaluation Simulator)
+                    3. Mô Phỏng Đánh Giá Chính Sách
                   </h3>
                   <p style={{ fontSize: 12, color: "#64748b", margin: "4px 0 0" }}>
                     Chạy thử bộ luật trên dữ liệu mẫu để kiểm tra xem Webhook/Drift Pipeline sẽ đưa ra quyết định <code>AUTO_UPDATE</code> hay <code>REVIEW</code>.
