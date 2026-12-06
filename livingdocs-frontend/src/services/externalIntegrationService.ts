@@ -1,6 +1,6 @@
 import { apiClient } from "@/services/apiClient";
 
-export type ExternalProvider = "SLACK" | "DISCORD" | "CUSTOM_WEBHOOK" | "CONFLUENCE" | "NOTION" | string;
+export type ExternalProvider = "SLACK" | "DISCORD" | "TELEGRAM" | "CUSTOM_WEBHOOK" | "CONFLUENCE" | "NOTION" | string;
 
 export type WebhookEventKey =
   | "DRIFT_HIGH_CRITICAL"
@@ -41,6 +41,9 @@ export interface TestExternalIntegrationPayload {
   workspaceId?: number;
   webhookUrl?: string;
   secret?: string;
+  apiToken?: string;
+  channelName?: string;
+  apiBaseUrl?: string;
   message?: string;
 }
 

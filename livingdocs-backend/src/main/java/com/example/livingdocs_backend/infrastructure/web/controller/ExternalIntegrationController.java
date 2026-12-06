@@ -22,14 +22,14 @@ import java.util.List;
 @RequestMapping("/api/external-integrations")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "BearerAuth")
-@Tag(name = "External Integrations", description = "Quản lý cấu hình tích hợp ngoài (Slack, Discord, Custom Webhook) và kiểm tra kết nối")
+@Tag(name = "External Integrations", description = "Quản lý cấu hình tích hợp ngoài (Slack, Discord, Telegram Bot, Custom Webhook) và kiểm tra kết nối")
 public class ExternalIntegrationController {
 
     private final ExternalIntegrationService integrationService;
 
     @GetMapping
     @PreAuthorize("isAuthenticated()")
-    @Operation(summary = "Danh sách cấu hình tích hợp ngoài", description = "Trả về cấu hình Slack, Discord, Custom Webhook và các tích hợp mở rộng theo workspace.")
+    @Operation(summary = "Danh sách cấu hình tích hợp ngoài", description = "Trả về cấu hình Slack, Discord, Telegram Bot, Custom Webhook và các tích hợp mở rộng theo workspace.")
     public ResponseEntity<List<ExternalIntegrationDto>> listIntegrations(
             @RequestParam(value = "workspaceId", required = false) Long workspaceId) {
         return ResponseEntity.ok(integrationService.listIntegrations(workspaceId));
@@ -58,7 +58,7 @@ public class ExternalIntegrationController {
 
     @PostMapping("/test")
     @PreAuthorize("hasAnyRole('ADMIN','TECH_LEAD','MANAGER')")
-    @Operation(summary = "Kiểm tra kết nối Webhook", description = "Gửi payload thử nghiệm thực tế tới Slack / Discord / Custom Webhook URL và trả về mã trạng thái HTTP.")
+    @Operation(summary = "Kiểm tra kết nối tích hợp ngoài", description = "Gửi payload thử nghiệm thực tế tới Slack / Discord / Telegram Bot / Custom Webhook và trả về mã trạng thái HTTP.")
     public ResponseEntity<TestExternalIntegrationResponse> testConnection(
             @Valid @RequestBody TestExternalIntegrationRequest request,
             @RequestParam(value = "workspaceId", required = false) Long workspaceId) {

@@ -28,7 +28,7 @@ import java.util.*;
 public class ExternalIntegrationService {
 
     public static final Long DEFAULT_WORKSPACE_ID = 1L;
-    public static final List<String> CORE_WEBHOOK_PROVIDERS = List.of("SLACK", "DISCORD", "CUSTOM_WEBHOOK");
+    public static final List<String> CORE_WEBHOOK_PROVIDERS = List.of("SLACK", "DISCORD", "CUSTOM_WEBHOOK", "TELEGRAM");
     public static final List<String> DEFAULT_EVENTS = List.of(
             ExternalIntegrationWebhookDispatcher.EVENT_DRIFT_HIGH_CRITICAL,
             ExternalIntegrationWebhookDispatcher.EVENT_REVIEW_SUBMITTED,
@@ -208,12 +208,27 @@ public class ExternalIntegrationService {
         Long requestedWs = workspaceId != null ? workspaceId : request.getWorkspaceId();
         Long wsId = resolveWriteOrStrictWorkspace(requestedWs);
 
+        String testTitle = "LivingDocs — Kiểm tra kết nối " + provider;
+        String testSummary = StringUtils.hasText(request.getMessage())
+                ? request.getMessage().trim()
+                : "Kết nối tích hợp từ LivingDocs hoạt động bình thường! Đây là thông báo thử nghiệm.";
+
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("Provider", provider);
+        fields.put("Workspace ID", String.valueOf(wsId));
+        fields.put("Trạng thái", "TEST_CONNECTION");
+
+        Optional<ExternalIntegrationEntity> storedOpt = integrationRepository.findByProviderAndWorkspaceId(provider, wsId);
+        Map<String, Object> storedCfg = storedOpt.map(e -> parseConfig(e.getConfigJson())).orElseGet(Collections::emptyMap);
+
+        if ("TELEGRAM".equals(provider)) {
+            return testTelegramConnection(request, storedCfg, testTitle, testSummary, fields);
+        }
+
         String targetUrl = request.getWebhookUrl() != null ? request.getWebhookUrl().trim() : "";
         String secret = request.getSecret() != null ? request.getSecret().trim() : "";
 
-        Optional<ExternalIntegrationEntity> storedOpt = integrationRepository.findByProviderAndWorkspaceId(provider, wsId);
-        if (storedOpt.isPresent()) {
-            Map<String, Object> storedCfg = parseConfig(storedOpt.get().getConfigJson());
+        if (!storedCfg.isEmpty()) {
             if (!StringUtils.hasText(targetUrl)) {
                 targetUrl = asString(storedCfg.get("webhookUrl"));
             }
@@ -226,16 +241,6 @@ public class ExternalIntegrationService {
             throw new IllegalArgumentException("Webhook URL không được để trống để kiểm tra kết nối");
         }
         validateHttpUrl(targetUrl, "webhookUrl");
-
-        String testTitle = "LivingDocs — Kiểm tra kết nối " + provider;
-        String testSummary = StringUtils.hasText(request.getMessage())
-                ? request.getMessage().trim()
-                : "Kết nối tích hợp từ LivingDocs hoạt động bình thường! Đây là thông báo thử nghiệm.";
-
-        Map<String, String> fields = new LinkedHashMap<>();
-        fields.put("Provider", provider);
-        fields.put("Workspace ID", String.valueOf(wsId));
-        fields.put("Trạng thái", "TEST_CONNECTION");
 
         Map<String, Object> customData = new LinkedHashMap<>();
         customData.put("provider", provider);
@@ -270,6 +275,83 @@ public class ExternalIntegrationService {
         return TestExternalIntegrationResponse.builder()
                 .success(result.success())
                 .provider(provider)
+                .statusCode(result.statusCode())
+                .responseBody(result.responseBody())
+                .latencyMs(result.latencyMs())
+                .message(message)
+                .build();
+    }
+
+    private TestExternalIntegrationResponse testTelegramConnection(
+            TestExternalIntegrationRequest request,
+            Map<String, Object> storedCfg,
+            String testTitle,
+            String testSummary,
+            Map<String, String> fields) {
+        String botToken = request.getApiToken() != null ? request.getApiToken().trim() : "";
+        String chatId = request.getChannelName() != null ? request.getChannelName().trim() : "";
+        String apiBaseUrl = request.getApiBaseUrl() != null ? request.getApiBaseUrl().trim() : "";
+
+        if (!storedCfg.isEmpty()) {
+            if (!StringUtils.hasText(botToken) || AiRuntimeConfigService.isMasked(botToken)) {
+                botToken = asString(storedCfg.get("apiToken"));
+            }
+            if (!StringUtils.hasText(chatId)) {
+                chatId = asString(storedCfg.get("channelName"));
+            }
+            if (!StringUtils.hasText(apiBaseUrl)) {
+                apiBaseUrl = asString(storedCfg.get("apiBaseUrl"));
+            }
+        }
+
+        if (!StringUtils.hasText(botToken)) {
+            throw new IllegalArgumentException("Telegram Bot Token không được để trống để kiểm tra kết nối");
+        }
+        if (!StringUtils.hasText(chatId)) {
+            throw new IllegalArgumentException("Telegram Chat ID không được để trống để kiểm tra kết nối");
+        }
+        if (StringUtils.hasText(apiBaseUrl)) {
+            validateHttpUrl(apiBaseUrl, "apiBaseUrl");
+        }
+
+        String telegramUrl = webhookDispatcher.buildTelegramSendMessageUrl(botToken, apiBaseUrl);
+        String payload;
+        try {
+            payload = webhookDispatcher.buildTelegramPayload(chatId, testTitle, testSummary, fields);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Không thể tạo payload Telegram: " + ex.getMessage(), ex);
+        }
+
+        ExternalIntegrationWebhookDispatcher.WebhookSendResult result =
+                webhookDispatcher.sendHttpWebhook(telegramUrl, null, payload);
+
+        boolean ok = result.success();
+        String telegramDescription = null;
+        if (StringUtils.hasText(result.responseBody())) {
+            try {
+                Map<String, Object> respMap = objectMapper.readValue(result.responseBody(), new TypeReference<>() {});
+                if (Boolean.FALSE.equals(respMap.get("ok"))) {
+                    ok = false;
+                }
+                telegramDescription = asString(respMap.get("description"));
+            } catch (Exception ignored) {
+                // Non-JSON response body; rely on HTTP status
+            }
+        }
+
+        String safeErr = result.errorMessage() != null
+                ? result.errorMessage().replaceAll("/bot[^/\\s]+", "/bot***")
+                : "Lỗi mạng";
+        String message = ok
+                ? String.format("Kết nối Telegram Bot thành công (HTTP %d, %d ms)", result.statusCode(), result.latencyMs())
+                : (result.statusCode() > 0
+                        ? String.format("Telegram trả về lỗi HTTP %d%s", result.statusCode(),
+                                StringUtils.hasText(telegramDescription) ? ": " + telegramDescription : "")
+                        : "Không thể kết nối tới Telegram API: " + safeErr);
+
+        return TestExternalIntegrationResponse.builder()
+                .success(ok)
+                .provider("TELEGRAM")
                 .statusCode(result.statusCode())
                 .responseBody(result.responseBody())
                 .latencyMs(result.latencyMs())

@@ -87,6 +87,11 @@ const WEBHOOK_PROVIDERS_META: Record<
     badge: "Discord",
     placeholderUrl: "https://discord.com/api/webhooks/123456789012345678/xxxxxxxxxxxxxxxxxxxxxxxx",
   },
+  TELEGRAM: {
+    label: "Telegram Bot",
+    badge: "Telegram",
+    placeholderUrl: "",
+  },
   CUSTOM_WEBHOOK: {
     label: "Custom Webhook",
     badge: "JSON / HMAC",
@@ -662,9 +667,10 @@ jobs:
     try {
       const saved = await externalIntegrationService.updateIntegration(item.provider, {
         enabled: item.enabled,
-        webhookUrl: item.webhookUrl?.trim() || "",
+        webhookUrl: item.provider === "TELEGRAM" ? "" : (item.webhookUrl?.trim() || ""),
         channelName: item.channelName?.trim() || "",
         secret: item.secret?.trim() || undefined,
+        apiToken: item.apiToken?.trim() || undefined,
         events: item.events,
       });
       setIntegrations((prev) =>
@@ -700,11 +706,19 @@ jobs:
       return copy;
     });
     try {
-      const res: TestExternalIntegrationResponse = await externalIntegrationService.testConnection({
-        provider: item.provider,
-        webhookUrl: item.webhookUrl?.trim() || "",
-        secret: item.secret?.trim() || undefined,
-      });
+      const res: TestExternalIntegrationResponse = await externalIntegrationService.testConnection(
+        item.provider === "TELEGRAM"
+          ? {
+              provider: item.provider,
+              apiToken: item.apiToken?.trim() || undefined,
+              channelName: item.channelName?.trim() || "",
+            }
+          : {
+              provider: item.provider,
+              webhookUrl: item.webhookUrl?.trim() || "",
+              secret: item.secret?.trim() || undefined,
+            }
+      );
       setIntegrationFeedback((prev) => ({
         ...prev,
         [item.provider]: {
@@ -1545,7 +1559,7 @@ jobs:
                 <Webhook size={18} className="text-indigo-600" />
                 <div>
                   <h2 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
-                    Tích hợp Webhook Ngoài (Slack / Discord / Custom)
+                    Tích hợp Kênh thông báo Ngoài (Slack / Discord / Telegram / Custom Webhook)
                   </h2>
                 </div>
               </div>
@@ -1571,7 +1585,7 @@ jobs:
                 </div>
               ) : (
                 integrations
-                  .filter((it) => ["SLACK", "DISCORD", "CUSTOM_WEBHOOK"].includes(it.provider))
+                  .filter((it) => ["SLACK", "DISCORD", "TELEGRAM", "CUSTOM_WEBHOOK"].includes(it.provider))
                   .map((item) => {
                     const meta = WEBHOOK_PROVIDERS_META[item.provider] || {
                       label: item.provider,
@@ -1627,51 +1641,121 @@ jobs:
                           </label>
                         </div>
 
-                        <div>
-                          <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
-                            Webhook URL
-                          </label>
-                          <div style={{ position: "relative" }}>
-                            <input
-                              type={revealedWebhookFields[`${item.provider}:url`] ? "url" : "password"}
-                              autoComplete="off"
-                              className="ld-input"
-                              style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
-                              value={item.webhookUrl || ""}
-                              onChange={(e) =>
-                                updateIntegrationField(item.provider, { webhookUrl: e.target.value })
-                              }
-                              placeholder={meta.placeholderUrl}
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRevealedWebhookFields((prev) => ({
-                                  ...prev,
-                                  [`${item.provider}:url`]: !prev[`${item.provider}:url`],
-                                }))
-                              }
-                              title={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
-                              aria-label={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
-                              style={{
-                                position: "absolute",
-                                right: 8,
-                                top: "50%",
-                                transform: "translateY(-50%)",
-                                border: "none",
-                                background: "transparent",
-                                color: "#64748b",
-                                cursor: "pointer",
-                                padding: 4,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                              }}
-                            >
-                              {revealedWebhookFields[`${item.provider}:url`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                            </button>
+                        {item.provider === "TELEGRAM" ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                            <div>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                                Telegram Bot Token
+                              </label>
+                              <div style={{ position: "relative" }}>
+                                <input
+                                  type={revealedWebhookFields[`${item.provider}:apiToken`] ? "text" : "password"}
+                                  autoComplete="off"
+                                  className="ld-input"
+                                  style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                  value={item.apiToken || ""}
+                                  onChange={(e) =>
+                                    updateIntegrationField(item.provider, { apiToken: e.target.value })
+                                  }
+                                  placeholder="123456789:ABCdefGHIjklMNOpqrSTUvwxYZ (lấy từ @BotFather)"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedWebhookFields((prev) => ({
+                                      ...prev,
+                                      [`${item.provider}:apiToken`]: !prev[`${item.provider}:apiToken`],
+                                    }))
+                                  }
+                                  title={revealedWebhookFields[`${item.provider}:apiToken`] ? "Ẩn Bot Token" : "Hiện Bot Token"}
+                                  aria-label={revealedWebhookFields[`${item.provider}:apiToken`] ? "Ẩn Bot Token" : "Hiện Bot Token"}
+                                  style={{
+                                    position: "absolute",
+                                    right: 8,
+                                    top: "50%",
+                                    transform: "translateY(-50%)",
+                                    border: "none",
+                                    background: "transparent",
+                                    color: "#64748b",
+                                    cursor: "pointer",
+                                    padding: 4,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                  }}
+                                >
+                                  {revealedWebhookFields[`${item.provider}:apiToken`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                                Telegram Chat ID
+                              </label>
+                              <input
+                                type="text"
+                                autoComplete="off"
+                                className="ld-input"
+                                style={{ width: "100%", height: 38, fontSize: 13 }}
+                                value={item.channelName || ""}
+                                onChange={(e) =>
+                                  updateIntegrationField(item.provider, { channelName: e.target.value })
+                                }
+                                placeholder="-1001234567890 hoặc @ten_kenh"
+                              />
+                              <p style={{ fontSize: 11.5, color: "#64748b", margin: "4px 0 0 0" }}>
+                                Tạo bot qua <code>@BotFather</code> để lấy Token, thêm bot vào nhóm/kênh (hoặc bấm /start với bot) rồi nhập Chat ID.
+                              </p>
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div>
+                            <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                              Webhook URL
+                            </label>
+                            <div style={{ position: "relative" }}>
+                              <input
+                                type={revealedWebhookFields[`${item.provider}:url`] ? "url" : "password"}
+                                autoComplete="off"
+                                className="ld-input"
+                                style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                value={item.webhookUrl || ""}
+                                onChange={(e) =>
+                                  updateIntegrationField(item.provider, { webhookUrl: e.target.value })
+                                }
+                                placeholder={meta.placeholderUrl}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedWebhookFields((prev) => ({
+                                    ...prev,
+                                    [`${item.provider}:url`]: !prev[`${item.provider}:url`],
+                                  }))
+                                }
+                                title={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
+                                aria-label={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
+                                style={{
+                                  position: "absolute",
+                                  right: 8,
+                                  top: "50%",
+                                  transform: "translateY(-50%)",
+                                  border: "none",
+                                  background: "transparent",
+                                  color: "#64748b",
+                                  cursor: "pointer",
+                                  padding: 4,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                }}
+                              >
+                                {revealedWebhookFields[`${item.provider}:url`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         {item.provider === "CUSTOM_WEBHOOK" && (
                           <div>

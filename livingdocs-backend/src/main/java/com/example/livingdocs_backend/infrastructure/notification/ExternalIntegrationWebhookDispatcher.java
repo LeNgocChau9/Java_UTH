@@ -33,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 public class ExternalIntegrationWebhookDispatcher {
 
     public static final Long DEFAULT_WORKSPACE_ID = 1L;
+    public static final String DEFAULT_TELEGRAM_API_BASE_URL = "https://api.telegram.org";
 
     public static final String EVENT_DRIFT_HIGH_CRITICAL = "DRIFT_HIGH_CRITICAL";
     public static final String EVENT_REVIEW_SUBMITTED = "REVIEW_SUBMITTED";
@@ -228,25 +229,38 @@ public class ExternalIntegrationWebhookDispatcher {
             for (ExternalIntegrationEntity entity : enabledIntegrations) {
                 try {
                     Map<String, Object> cfg = parseConfig(entity.getConfigJson());
-                    String webhookUrl = asString(cfg.get("webhookUrl"));
-                    if (!StringUtils.hasText(webhookUrl)) {
-                        continue;
-                    }
                     if (!isEventSubscribed(cfg, eventType)) {
                         continue;
                     }
-                    String secret = asString(cfg.get("secret"));
-                    String payload = buildPayloadForProvider(
-                            entity.getProvider(),
-                            eventType,
-                            title,
-                            summary,
-                            slackColor,
-                            discordColor,
-                            fields,
-                            customData
-                    );
-                    WebhookSendResult result = sendHttpWebhook(webhookUrl, secret, payload);
+                    String targetUrl;
+                    String secret = null;
+                    String payload;
+                    if ("TELEGRAM".equalsIgnoreCase(entity.getProvider())) {
+                        String botToken = asString(cfg.get("apiToken"));
+                        String chatId = asString(cfg.get("channelName"));
+                        if (!StringUtils.hasText(botToken) || !StringUtils.hasText(chatId)) {
+                            continue;
+                        }
+                        targetUrl = buildTelegramSendMessageUrl(botToken, asString(cfg.get("apiBaseUrl")));
+                        payload = buildTelegramPayload(chatId, title, summary, fields);
+                    } else {
+                        targetUrl = asString(cfg.get("webhookUrl"));
+                        if (!StringUtils.hasText(targetUrl)) {
+                            continue;
+                        }
+                        secret = asString(cfg.get("secret"));
+                        payload = buildPayloadForProvider(
+                                entity.getProvider(),
+                                eventType,
+                                title,
+                                summary,
+                                slackColor,
+                                discordColor,
+                                fields,
+                                customData
+                        );
+                    }
+                    WebhookSendResult result = sendHttpWebhook(targetUrl, secret, payload);
                     if (result.statusCode() >= 200 && result.statusCode() < 300) {
                         log.info("[WebhookDispatcher] Đã gửi sự kiện {} tới {} (HTTP {})",
                                 eventType, entity.getProvider(), result.statusCode());
@@ -345,6 +359,37 @@ public class ExternalIntegrationWebhookDispatcher {
         return objectMapper.writeValueAsString(payload);
     }
 
+    public String buildTelegramSendMessageUrl(String botToken, String apiBaseUrl) {
+        String base = StringUtils.hasText(apiBaseUrl)
+                ? apiBaseUrl.trim().replaceAll("/+$", "")
+                : DEFAULT_TELEGRAM_API_BASE_URL;
+        return base + "/bot" + botToken.trim() + "/sendMessage";
+    }
+
+    public String buildTelegramPayload(String chatId, String title, String summary, Map<String, String> fields) throws Exception {
+        StringBuilder text = new StringBuilder();
+        text.append("<b>").append(escapeHtml(title)).append("</b>\n");
+        if (StringUtils.hasText(summary)) {
+            text.append(escapeHtml(summary)).append("\n");
+        }
+        if (fields != null && !fields.isEmpty()) {
+            text.append("\n");
+            for (Map.Entry<String, String> entry : fields.entrySet()) {
+                text.append("• <b>").append(escapeHtml(entry.getKey())).append(":</b> ")
+                        .append(escapeHtml(entry.getValue() != null ? entry.getValue() : "-"))
+                        .append("\n");
+            }
+        }
+        text.append("\n<i>LivingDocs Notification Engine</i>");
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("chat_id", chatId.trim());
+        payload.put("text", truncate(text.toString().trim(), 4096));
+        payload.put("parse_mode", "HTML");
+        payload.put("disable_web_page_preview", true);
+        return objectMapper.writeValueAsString(payload);
+    }
+
     public String buildCustomWebhookPayload(String eventType, Map<String, Object> data) throws Exception {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("event", eventType);
@@ -413,6 +458,11 @@ public class ExternalIntegrationWebhookDispatcher {
 
     private String asString(Object val) {
         return val != null ? val.toString().trim() : null;
+    }
+
+    private String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private String truncate(String s, int max) {

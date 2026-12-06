@@ -11,10 +11,13 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class TestExternalIntegrationRequest {
-    @NotBlank(message = "Provider không được để trống (SLACK, DISCORD, CUSTOM_WEBHOOK)")
+    @NotBlank(message = "Provider không được để trống (SLACK, DISCORD, TELEGRAM, CUSTOM_WEBHOOK)")
     private String provider;
     private Long workspaceId;
     private String webhookUrl;
     private String secret;
+    private String apiToken;
+    private String channelName;
+    private String apiBaseUrl;
     private String message;
 }
