@@ -180,9 +180,50 @@ public class ExternalIntegrationWebhookDispatcher {
     }
 
     /**
-     * Bắn thông báo bất đồng bộ khi tài liệu được Manager phê duyệt xuất bản (PUBLISHED).
+     * Bắn thông báo bất đồng bộ khi Staff duyệt cấp 1 và chuyển tài liệu lên Manager (kèm lời nhận xét).
+     */
+    public void dispatchStaffApproved(Long docId, String docTitle, Long actorId, String reviewerRole, String comment) {
+        String roleLabel = StringUtils.hasText(reviewerRole) ? reviewerRole.trim().toUpperCase(Locale.ROOT) : "STAFF";
+        String cleanComment = StringUtils.hasText(comment) ? comment.trim() : "";
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("docId", docId);
+        data.put("title", docTitle);
+        data.put("actorId", actorId);
+        data.put("reviewerRole", roleLabel);
+        data.put("status", "UNDER_REVIEW_MANAGER");
+        if (StringUtils.hasText(cleanComment)) {
+            data.put("comment", cleanComment);
+        }
+
+        String title = "Staff đã duyệt cấp 1 — chuyển Manager phê duyệt";
+        String summary = String.format("Tài liệu \"%s\" (#%d) đã được %s phê duyệt và chuyển lên Manager.",
+                StringUtils.hasText(docTitle) ? docTitle : "Tài liệu #" + docId, docId, roleLabel)
+                + (StringUtils.hasText(cleanComment) ? " Nhận xét: " + cleanComment : "");
+
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("Tài liệu", StringUtils.hasText(docTitle) ? docTitle : "#" + docId);
+        fields.put("Document ID", String.valueOf(docId));
+        fields.put("Trạng thái", "UNDER_REVIEW_MANAGER");
+        fields.put("Người duyệt", roleLabel + (actorId != null ? " (#" + actorId + ")" : ""));
+        if (StringUtils.hasText(cleanComment)) {
+            fields.put("Nhận xét", truncate(cleanComment, 500));
+        }
+
+        Long targetWorkspaceId = resolveWorkspaceIdForEvent(null, docId);
+        dispatchAsync(targetWorkspaceId, EVENT_REVIEW_SUBMITTED, title, summary, SLACK_COLOR_PUBLISHED, DISCORD_COLOR_GREEN, fields, data);
+    }
+
+    /**
+     * Bắn thông báo bất đồng bộ khi tài liệu được phê duyệt xuất bản.
      */
     public void dispatchDocumentPublished(Long docId, String docTitle, Long actorId, String commitSha) {
+        dispatchDocumentPublished(docId, docTitle, actorId, commitSha, null);
+    }
+
+    public void dispatchDocumentPublished(Long docId, String docTitle, Long actorId, String commitSha, String comment) {
+        String cleanComment = StringUtils.hasText(comment) ? comment.trim() : "";
+
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("docId", docId);
         data.put("title", docTitle);
@@ -191,10 +232,14 @@ public class ExternalIntegrationWebhookDispatcher {
         if (StringUtils.hasText(commitSha)) {
             data.put("commitSha", commitSha);
         }
+        if (StringUtils.hasText(cleanComment)) {
+            data.put("comment", cleanComment);
+        }
 
         String title = "Tài liệu đã được xuất bản";
         String summary = String.format("Tài liệu \"%s\" (#%d) đã được phê duyệt và xuất bản chính thức.",
-                StringUtils.hasText(docTitle) ? docTitle : "Tài liệu #" + docId, docId);
+                StringUtils.hasText(docTitle) ? docTitle : "Tài liệu #" + docId, docId)
+                + (StringUtils.hasText(cleanComment) ? " Nhận xét: " + cleanComment : "");
 
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("Tài liệu", StringUtils.hasText(docTitle) ? docTitle : "#" + docId);
@@ -202,6 +247,9 @@ public class ExternalIntegrationWebhookDispatcher {
         fields.put("Trạng thái", "PUBLISHED");
         if (StringUtils.hasText(commitSha)) {
             fields.put("Git Commit SHA", commitSha);
+        }
+        if (StringUtils.hasText(cleanComment)) {
+            fields.put("Nhận xét", truncate(cleanComment, 500));
         }
 
         Long targetWorkspaceId = resolveWorkspaceIdForEvent(null, docId);

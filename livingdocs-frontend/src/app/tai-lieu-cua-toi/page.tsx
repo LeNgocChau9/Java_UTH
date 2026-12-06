@@ -625,7 +625,7 @@ function DocumentListPageContent() {
         sourceType: mcpPlatform,
         sourceUrlOrId: mcpUrlOrId.trim(),
       });
-      notify("success", `Kết nối MCP thành công: "${created.title}"! Đang mở không gian làm việc...`);
+      notify("success", `Kết nối ngoài thành công: "${created.title}"! Đang mở không gian làm việc...`);
 
       setShowMcpModal(false);
       setMcpTitle("");
@@ -634,7 +634,7 @@ function DocumentListPageContent() {
       router.push(`/tai-lieu-cua-toi/editor?docId=${created.docId}`);
       return;
     } catch (err: any) {
-      notify("error", "Kết nối MCP thất bại: " + (err.response?.data?.message || err.message));
+      notify("error", "Kết nối ngoài thất bại: " + (err.response?.data?.message || err.message));
     } finally {
       setMcpConnecting(false);
     }
@@ -851,10 +851,10 @@ function DocumentListPageContent() {
               alignItems: "center",
               gap: 6,
             }}
-            title="Kết nối đọc tài liệu từ Google Docs, Confluence hoặc Jira qua MCP"
+            title="Kết nối đọc tài liệu từ nguồn ngoài"
           >
             <Globe size={15} style={{ color: "#6366f1" }} />
-            <span>Kết nối MCP</span>
+            <span>Kết nối ngoài</span>
           </button>
 
           <Link href="/tai-lieu-cua-toi/editor" className="ld-btn ld-btn-primary">
@@ -2222,11 +2222,8 @@ function DocumentListPageContent() {
                 </div>
                 <div>
                   <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--color-text-primary)", margin: 0 }}>
-                    Kết nối MCP (Model Context Protocol)
+                    Kết nối ngoài
                   </h3>
-                  <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: 0 }}>
-                    Đồng bộ tài liệu kỹ thuật thật từ Google Docs, Confluence, Notion, GitHub Raw hoặc Jira vào bản nháp DRAFT
-                  </p>
                 </div>
               </div>
 
@@ -2431,12 +2428,12 @@ function DocumentListPageContent() {
                   {mcpConnecting ? (
                     <>
                       <RefreshCw size={14} className="animate-spin" />
-                      <span>Đang kết nối MCP...</span>
+                      <span>Đang đồng bộ...</span>
                     </>
                   ) : (
                     <>
                       <Globe size={14} />
-                      <span>Đồng bộ từ MCP</span>
+                      <span>Đồng bộ tài liệu</span>
                     </>
                   )}
                 </button>

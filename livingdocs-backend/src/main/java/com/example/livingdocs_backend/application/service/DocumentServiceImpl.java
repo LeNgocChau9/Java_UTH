@@ -939,7 +939,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
 
         if (webhookDispatcher != null) {
             if (nextStatus == DocumentStatus.PUBLISHED) {
-                webhookDispatcher.dispatchDocumentPublished(saved.getDocId(), saved.getTitle(), actorId, null);
+                webhookDispatcher.dispatchDocumentPublished(saved.getDocId(), saved.getTitle(), actorId, null, comment);
             } else if (nextStatus == DocumentStatus.REJECTED) {
                 webhookDispatcher.dispatchReviewRejected(saved.getDocId(), saved.getTitle(), actorId,
                         actorRole != null ? actorRole : "STAFF", comment, false);
@@ -1015,7 +1015,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
 
         if (webhookDispatcher != null) {
             if (nextStatus == DocumentStatus.PUBLISHED) {
-                webhookDispatcher.dispatchDocumentPublished(saved.getDocId(), saved.getTitle(), actorId, gitCommitSha);
+                webhookDispatcher.dispatchDocumentPublished(saved.getDocId(), saved.getTitle(), actorId, gitCommitSha, comment);
             } else if (nextStatus == DocumentStatus.REJECTED) {
                 webhookDispatcher.dispatchReviewRejected(saved.getDocId(), saved.getTitle(), actorId,
                         actorRole != null ? actorRole : "MANAGER", comment, false);

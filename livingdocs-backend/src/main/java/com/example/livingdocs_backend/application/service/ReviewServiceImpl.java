@@ -303,7 +303,7 @@ public class ReviewServiceImpl implements ReviewServicePort {
         // Tự động mở khóa PR Checks trên GitHub nếu tài liệu xuất bản trực tiếp
         if (nextStatus == DocumentStatus.PUBLISHED) {
             if (webhookDispatcher != null) {
-                webhookDispatcher.dispatchDocumentPublished(savedDoc.getDocId(), savedDoc.getTitle(), actorId, null);
+                webhookDispatcher.dispatchDocumentPublished(savedDoc.getDocId(), savedDoc.getTitle(), actorId, null, comment);
             }
             try {
                 if (prMergeBlockingService != null) {
@@ -313,6 +313,8 @@ public class ReviewServiceImpl implements ReviewServicePort {
                 log.warn("[ReviewServiceImpl] Lỗi mở khóa Checks API cho PR sau khi xuất bản tài liệu #{}: {}",
                         savedDoc.getDocId(), ex.getMessage());
             }
+        } else if (nextStatus == DocumentStatus.UNDER_REVIEW_MANAGER && webhookDispatcher != null) {
+            webhookDispatcher.dispatchStaffApproved(savedDoc.getDocId(), savedDoc.getTitle(), actorId, effectiveRole, comment);
         } else if (nextStatus == DocumentStatus.REJECTED && webhookDispatcher != null) {
             webhookDispatcher.dispatchReviewRejected(savedDoc.getDocId(), savedDoc.getTitle(), actorId, effectiveRole, comment, false);
         }
@@ -478,7 +480,7 @@ public class ReviewServiceImpl implements ReviewServicePort {
         // Tự động mở khóa PR Checks trên GitHub (chuyển sang màu xanh hợp lệ) khi tài liệu được phê duyệt
         if (webhookDispatcher != null) {
             if (nextStatus == DocumentStatus.PUBLISHED) {
-                webhookDispatcher.dispatchDocumentPublished(savedDoc.getDocId(), savedDoc.getTitle(), actorId, commitSha);
+                webhookDispatcher.dispatchDocumentPublished(savedDoc.getDocId(), savedDoc.getTitle(), actorId, commitSha, rawComment);
             } else if (nextStatus == DocumentStatus.REJECTED) {
                 webhookDispatcher.dispatchReviewRejected(savedDoc.getDocId(), savedDoc.getTitle(), actorId, effectiveRole, rawComment, false);
             } else if (nextStatus == DocumentStatus.UNDER_REVIEW_STAFF) {
