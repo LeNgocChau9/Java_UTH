@@ -102,6 +102,7 @@ const WEBHOOK_PROVIDERS_META: Record<
 const WEBHOOK_EVENT_OPTIONS = [
   { key: "DRIFT_HIGH_CRITICAL", label: "Cảnh báo sai lệch mức HIGH / CRITICAL" },
   { key: "REVIEW_SUBMITTED", label: "Developer gửi tài liệu cho Staff duyệt" },
+  { key: "REVIEW_REJECTED", label: "Staff / Manager từ chối hoặc yêu cầu sửa tài liệu" },
   { key: "DOCUMENT_PUBLISHED", label: "Manager phê duyệt xuất bản" },
 ];
 
@@ -680,7 +681,9 @@ jobs:
         ...prev,
         [item.provider]: {
           type: "success",
-          text: `Đã lưu cấu hình ${WEBHOOK_PROVIDERS_META[item.provider]?.label || item.provider}.`,
+          text: saved.enabled
+            ? `Đã lưu cấu hình ${WEBHOOK_PROVIDERS_META[item.provider]?.label || item.provider}.`
+            : `Đã lưu cấu hình ${WEBHOOK_PROVIDERS_META[item.provider]?.label || item.provider} (lưu ý: đang tắt — hãy tick Kích hoạt rồi bấm Lưu lại để nhận thông báo tự động).`,
         },
       }));
     } catch (err: unknown) {

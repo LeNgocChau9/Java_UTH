@@ -313,6 +313,8 @@ public class ReviewServiceImpl implements ReviewServicePort {
                 log.warn("[ReviewServiceImpl] Lỗi mở khóa Checks API cho PR sau khi xuất bản tài liệu #{}: {}",
                         savedDoc.getDocId(), ex.getMessage());
             }
+        } else if (nextStatus == DocumentStatus.REJECTED && webhookDispatcher != null) {
+            webhookDispatcher.dispatchReviewRejected(savedDoc.getDocId(), savedDoc.getTitle(), actorId, effectiveRole, comment, false);
         }
 
         log.info("Xử lý Staff Action: Actor {} (vai trò: {}) đã xử lý tài liệu ID: {} -> Trạng thái mới: {}, Review ID: {}",
@@ -474,8 +476,14 @@ public class ReviewServiceImpl implements ReviewServicePort {
         }
 
         // Tự động mở khóa PR Checks trên GitHub (chuyển sang màu xanh hợp lệ) khi tài liệu được phê duyệt
-        if (nextStatus == DocumentStatus.PUBLISHED && webhookDispatcher != null) {
-            webhookDispatcher.dispatchDocumentPublished(savedDoc.getDocId(), savedDoc.getTitle(), actorId, commitSha);
+        if (webhookDispatcher != null) {
+            if (nextStatus == DocumentStatus.PUBLISHED) {
+                webhookDispatcher.dispatchDocumentPublished(savedDoc.getDocId(), savedDoc.getTitle(), actorId, commitSha);
+            } else if (nextStatus == DocumentStatus.REJECTED) {
+                webhookDispatcher.dispatchReviewRejected(savedDoc.getDocId(), savedDoc.getTitle(), actorId, effectiveRole, rawComment, false);
+            } else if (nextStatus == DocumentStatus.UNDER_REVIEW_STAFF) {
+                webhookDispatcher.dispatchReviewRejected(savedDoc.getDocId(), savedDoc.getTitle(), actorId, effectiveRole, reasonSuffix, true);
+            }
         }
         if (nextStatus == DocumentStatus.PUBLISHED || nextStatus == DocumentStatus.APPROVED) {
             try {

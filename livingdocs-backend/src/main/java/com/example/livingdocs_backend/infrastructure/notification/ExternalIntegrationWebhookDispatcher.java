@@ -37,6 +37,7 @@ public class ExternalIntegrationWebhookDispatcher {
 
     public static final String EVENT_DRIFT_HIGH_CRITICAL = "DRIFT_HIGH_CRITICAL";
     public static final String EVENT_REVIEW_SUBMITTED = "REVIEW_SUBMITTED";
+    public static final String EVENT_REVIEW_REJECTED = "REVIEW_REJECTED";
     public static final String EVENT_DOCUMENT_PUBLISHED = "DOCUMENT_PUBLISHED";
     public static final String EVENT_TEST_CONNECTION = "TEST_CONNECTION";
 
@@ -143,6 +144,42 @@ public class ExternalIntegrationWebhookDispatcher {
     }
 
     /**
+     * Bắn thông báo bất đồng bộ khi Staff hoặc Manager từ chối / trả lại tài liệu.
+     */
+    public void dispatchReviewRejected(Long docId, String docTitle, Long actorId, String reviewerRole, String reason, boolean returnedToStaff) {
+        String roleLabel = StringUtils.hasText(reviewerRole) ? reviewerRole.trim().toUpperCase(Locale.ROOT) : "STAFF";
+        String status = returnedToStaff ? "UNDER_REVIEW_STAFF" : "REJECTED";
+        String cleanReason = StringUtils.hasText(reason) ? reason.trim() : "Không có lý do chi tiết";
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("docId", docId);
+        data.put("title", docTitle);
+        data.put("actorId", actorId);
+        data.put("reviewerRole", roleLabel);
+        data.put("status", status);
+        data.put("reason", cleanReason);
+
+        String title = returnedToStaff
+                ? "Manager trả lại tài liệu cho Staff xem xét"
+                : String.format("%s đã từ chối tài liệu", roleLabel);
+        String summary = String.format("Tài liệu \"%s\" (#%d) %s. Lý do: %s",
+                StringUtils.hasText(docTitle) ? docTitle : "Tài liệu #" + docId,
+                docId,
+                returnedToStaff ? "đã được trả lại Staff để chỉnh sửa" : "đã bị từ chối",
+                cleanReason);
+
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("Tài liệu", StringUtils.hasText(docTitle) ? docTitle : "#" + docId);
+        fields.put("Document ID", String.valueOf(docId));
+        fields.put("Trạng thái", status);
+        fields.put("Người xử lý", roleLabel + (actorId != null ? " (#" + actorId + ")" : ""));
+        fields.put("Lý do", truncate(cleanReason, 500));
+
+        Long targetWorkspaceId = resolveWorkspaceIdForEvent(null, docId);
+        dispatchAsync(targetWorkspaceId, EVENT_REVIEW_REJECTED, title, summary, SLACK_COLOR_DRIFT, DISCORD_COLOR_RED, fields, data);
+    }
+
+    /**
      * Bắn thông báo bất đồng bộ khi tài liệu được Manager phê duyệt xuất bản (PUBLISHED).
      */
     public void dispatchDocumentPublished(Long docId, String docTitle, Long actorId, String commitSha) {
@@ -230,6 +267,7 @@ public class ExternalIntegrationWebhookDispatcher {
                 try {
                     Map<String, Object> cfg = parseConfig(entity.getConfigJson());
                     if (!isEventSubscribed(cfg, eventType)) {
+                        log.debug("[WebhookDispatcher] Bỏ qua {} cho sự kiện {} (chưa đăng ký)", entity.getProvider(), eventType);
                         continue;
                     }
                     String targetUrl;
@@ -239,6 +277,7 @@ public class ExternalIntegrationWebhookDispatcher {
                         String botToken = asString(cfg.get("apiToken"));
                         String chatId = asString(cfg.get("channelName"));
                         if (!StringUtils.hasText(botToken) || !StringUtils.hasText(chatId)) {
+                            log.warn("[WebhookDispatcher] Bỏ qua TELEGRAM (workspace={}) vì thiếu apiToken hoặc chatId", targetWorkspaceId);
                             continue;
                         }
                         targetUrl = buildTelegramSendMessageUrl(botToken, asString(cfg.get("apiBaseUrl")));
@@ -262,11 +301,14 @@ public class ExternalIntegrationWebhookDispatcher {
                     }
                     WebhookSendResult result = sendHttpWebhook(targetUrl, secret, payload);
                     if (result.statusCode() >= 200 && result.statusCode() < 300) {
-                        log.info("[WebhookDispatcher] Đã gửi sự kiện {} tới {} (HTTP {})",
-                                eventType, entity.getProvider(), result.statusCode());
+                        log.info("[WebhookDispatcher] Đã gửi sự kiện {} tới {} (workspace={}, HTTP {})",
+                                eventType, entity.getProvider(), targetWorkspaceId, result.statusCode());
                     } else {
-                        log.warn("[WebhookDispatcher] Gửi sự kiện {} tới {} nhận HTTP {}: {}",
-                                eventType, entity.getProvider(), result.statusCode(), result.responseBody());
+                        String errDetail = StringUtils.hasText(result.responseBody())
+                                ? result.responseBody()
+                                : (result.errorMessage() != null ? result.errorMessage().replaceAll("/bot[^/\\s]+", "/bot***") : "unknown");
+                        log.warn("[WebhookDispatcher] Gửi sự kiện {} tới {} (workspace={}) thất bại (HTTP {}): {}",
+                                eventType, entity.getProvider(), targetWorkspaceId, result.statusCode(), errDetail);
                     }
                 } catch (Exception ex) {
                     log.warn("[WebhookDispatcher] Lỗi gửi webhook cho provider {} (event={}): {}",

@@ -5,6 +5,7 @@ export type ExternalProvider = "SLACK" | "DISCORD" | "TELEGRAM" | "CUSTOM_WEBHOO
 export type WebhookEventKey =
   | "DRIFT_HIGH_CRITICAL"
   | "REVIEW_SUBMITTED"
+  | "REVIEW_REJECTED"
   | "DOCUMENT_PUBLISHED";
 
 export interface ExternalIntegrationConfig {

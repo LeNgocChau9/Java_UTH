@@ -32,6 +32,7 @@ public class ExternalIntegrationService {
     public static final List<String> DEFAULT_EVENTS = List.of(
             ExternalIntegrationWebhookDispatcher.EVENT_DRIFT_HIGH_CRITICAL,
             ExternalIntegrationWebhookDispatcher.EVENT_REVIEW_SUBMITTED,
+            ExternalIntegrationWebhookDispatcher.EVENT_REVIEW_REJECTED,
             ExternalIntegrationWebhookDispatcher.EVENT_DOCUMENT_PUBLISHED
     );
 
@@ -379,7 +380,11 @@ public class ExternalIntegrationService {
             return requestedWorkspaceId != null ? requestedWorkspaceId : DEFAULT_WORKSPACE_ID;
         }
         Long resolved = tenantAccessService.resolveReadWorkspaceId(requestedWorkspaceId);
-        return resolved != null ? resolved : DEFAULT_WORKSPACE_ID;
+        if (resolved != null) {
+            return resolved;
+        }
+        // Keep read and write workspace aligned when global ADMIN opens Settings without X-Enterprise-Id
+        return tenantAccessService.resolveWriteWorkspaceId(requestedWorkspaceId);
     }
 
     private Long resolveWriteOrStrictWorkspace(Long requestedWorkspaceId) {

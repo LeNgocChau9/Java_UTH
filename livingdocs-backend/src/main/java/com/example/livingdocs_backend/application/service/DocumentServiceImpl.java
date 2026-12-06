@@ -937,6 +937,15 @@ public class DocumentServiceImpl implements DocumentServicePort {
                     summary.trim());
         }
 
+        if (webhookDispatcher != null) {
+            if (nextStatus == DocumentStatus.PUBLISHED) {
+                webhookDispatcher.dispatchDocumentPublished(saved.getDocId(), saved.getTitle(), actorId, null);
+            } else if (nextStatus == DocumentStatus.REJECTED) {
+                webhookDispatcher.dispatchReviewRejected(saved.getDocId(), saved.getTitle(), actorId,
+                        actorRole != null ? actorRole : "STAFF", comment, false);
+            }
+        }
+
         return toDocumentResponse(saved, latest);
     }
 
@@ -1004,8 +1013,16 @@ public class DocumentServiceImpl implements DocumentServicePort {
             indexDocumentChunks(saved, latest.getContent());
         }
 
-        if (nextStatus == DocumentStatus.PUBLISHED && webhookDispatcher != null) {
-            webhookDispatcher.dispatchDocumentPublished(saved.getDocId(), saved.getTitle(), actorId, gitCommitSha);
+        if (webhookDispatcher != null) {
+            if (nextStatus == DocumentStatus.PUBLISHED) {
+                webhookDispatcher.dispatchDocumentPublished(saved.getDocId(), saved.getTitle(), actorId, gitCommitSha);
+            } else if (nextStatus == DocumentStatus.REJECTED) {
+                webhookDispatcher.dispatchReviewRejected(saved.getDocId(), saved.getTitle(), actorId,
+                        actorRole != null ? actorRole : "MANAGER", comment, false);
+            } else if (nextStatus == DocumentStatus.UNDER_REVIEW_STAFF) {
+                webhookDispatcher.dispatchReviewRejected(saved.getDocId(), saved.getTitle(), actorId,
+                        actorRole != null ? actorRole : "MANAGER", comment, true);
+            }
         }
 
         // Ghi nhận Audit Trail
