@@ -87,6 +87,16 @@ public class RepositoryController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/{id}/setup-webhook")
+    @PreAuthorize("hasAnyRole('DEVELOPER','TECH_LEAD','MANAGER','ADMIN')")
+    @Operation(summary = "Tự động đăng ký GitHub Webhook real-time cho repository")
+    public ResponseEntity<com.example.livingdocs_backend.application.port.GitHubClientPort.WebhookSetupResult> setupRepositoryWebhook(
+            @PathVariable("id") Long id,
+            @AuthenticationPrincipal UserPrincipal userPrincipal) {
+        Long userId = userPrincipal != null ? userPrincipal.getUserId() : 1L;
+        return ResponseEntity.ok(repositoryService.setupRepositoryWebhook(id, userId));
+    }
+
     @GetMapping(value = "/{id}/export-docs-zip", produces = {"application/zip", "application/octet-stream", "*/*"})
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
     @Operation(summary = "Xuất ZIP tài liệu đã duyệt của kho", description = "Đóng gói tài liệu APPROVED và PUBLISHED theo targetPath, kèm README.md, SUMMARY.md và openapi.md.")

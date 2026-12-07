@@ -170,6 +170,33 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
     }
 
     private WebhookProcessingResult handlePushEvent(RepositoryEntity repo, JsonNode root) {
+        // Chỉ xử lý push trên nhánh mặc định (main/master); bỏ qua nhánh phụ & tag
+        String ref = root.path("ref").asText("");
+        if (StringUtils.hasText(ref)) {
+            if (ref.startsWith("refs/tags/")) {
+                return WebhookProcessingResult.builder()
+                        .success(true)
+                        .eventType("push")
+                        .repoFullName(repo.getRepoFullName())
+                        .affectedCount(0)
+                        .message("Bỏ qua sự kiện tag push: " + ref)
+                        .build();
+            }
+            String pushedBranch = ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : ref;
+            String defaultBranch = StringUtils.hasText(repo.getDefaultBranch()) ? repo.getDefaultBranch().trim() : "main";
+            if (!pushedBranch.equalsIgnoreCase(defaultBranch)) {
+                log.info("[Webhook - Push] Bỏ qua push trên nhánh phụ '{}' của repo [{}] (nhánh mặc định: '{}')",
+                        pushedBranch, repo.getRepoFullName(), defaultBranch);
+                return WebhookProcessingResult.builder()
+                        .success(true)
+                        .eventType("push")
+                        .repoFullName(repo.getRepoFullName())
+                        .affectedCount(0)
+                        .message("Bỏ qua push trên nhánh phụ '" + pushedBranch + "' (chỉ theo dõi nhánh mặc định '" + defaultBranch + "')")
+                        .build();
+            }
+        }
+
         String baseCommitSha = root.path("before").asText(null);
         String headCommitSha = root.path("after").asText(null);
 
@@ -192,6 +219,7 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
         JsonNode commitsNode = root.get("commits");
         int savedCommits = 0;
         List<String> changedFiles = new ArrayList<>();
+        List<CommitEntity> pushedCommitEntities = new ArrayList<>();
         String latestCommitMessage = "";
 
         if (commitsNode != null && commitsNode.isArray()) {
@@ -236,6 +264,7 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
                 commit.setCommittedAt(committedAt);
 
                 commitRepository.save(commit);
+                pushedCommitEntities.add(commit);
                 savedCommits++;
             }
         }
@@ -303,43 +332,74 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
             log.info("[Webhook - Push] Đã kích hoạt Job [{}] cho commit {} (repo: {})",
                     JOB_TYPE_AUTO_DOC_UPDATE, headCommitSha, repo.getRepoFullName());
 
-            // Ghi nhận cảnh báo sai lệch (Drift Alert PENDING) cho commit mới để thông báo trên chuông
+            // Ghi nhận cảnh báo sai lệch (Drift Alert PENDING) + bắn Telegram/Discord riêng lẻ cho từng commit mới
             if (alertRepository != null) {
-                final String finalHeadSha = headCommitSha;
-                boolean duplicate = alertRepository.findByRepositoryId(repo.getRepositoryId()).stream()
-                        .anyMatch(a -> finalHeadSha != null && finalHeadSha.equals(a.getSourceCommit())
-                                && "PENDING".equalsIgnoreCase(a.getStatus()));
-                if (!duplicate) {
-                    Long linkedDocId = null;
-                    if (documentRepository != null) {
-                        var docs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repo.getRepositoryId());
-                        if (docs != null && !docs.isEmpty()) {
-                            linkedDocId = docs.get(0).getDocId();
+                Long linkedDocId = null;
+                if (documentRepository != null) {
+                    var docs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repo.getRepositoryId());
+                    if (docs != null && !docs.isEmpty()) {
+                        linkedDocId = docs.get(0).getDocId();
+                    }
+                }
+                var existingAlerts = alertRepository.findByRepositoryId(repo.getRepositoryId());
+                java.util.Set<String> existingPendingCommits = new java.util.HashSet<>();
+                if (existingAlerts != null) {
+                    for (var a : existingAlerts) {
+                        if (a.getSourceCommit() != null && "PENDING".equalsIgnoreCase(a.getStatus())) {
+                            existingPendingCommits.add(a.getSourceCommit());
                         }
                     }
+                }
+
+                List<CommitEntity> commitsToAlert = new ArrayList<>(pushedCommitEntities);
+                if (commitsToAlert.isEmpty() && StringUtils.hasText(headCommitSha)
+                        && !"0000000000000000000000000000000000000000".equals(headCommitSha)) {
+                    commitsToAlert.add(CommitEntity.builder()
+                            .commitHash(headCommitSha)
+                            .authorName(commitAuthor)
+                            .commitMessage(latestCommitMessage)
+                            .build());
+                }
+
+                for (CommitEntity c : commitsToAlert) {
+                    String sha = c.getCommitHash();
+                    if (!StringUtils.hasText(sha) || existingPendingCommits.contains(sha)) {
+                        continue;
+                    }
+                    existingPendingCommits.add(sha);
+                    String shortSha = sha.length() > 7 ? sha.substring(0, 7) : sha;
+                    String author = StringUtils.hasText(c.getAuthorName()) ? c.getAuthorName() : "Developer";
+                    String msg = StringUtils.hasText(c.getCommitMessage()) ? c.getCommitMessage().trim() : "Cập nhật mã nguồn";
+
                     com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity driftAlert =
                             com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity.builder()
                                     .repositoryId(repo.getRepositoryId())
                                     .documentId(linkedDocId)
-                                    .sourceCommit(finalHeadSha)
+                                    .sourceCommit(sha)
                                     .classification("SEMANTIC")
-                                    .severity("MEDIUM")
+                                    .severity("HIGH")
                                     .status("PENDING")
-                                    .details(String.format("Commit mới %s từ %s: %s",
-                                            (finalHeadSha != null && finalHeadSha.length() > 7 ? finalHeadSha.substring(0, 7) : finalHeadSha),
-                                            commitAuthor != null ? commitAuthor : "Developer",
-                                            latestCommitMessage != null && !latestCommitMessage.isBlank() ? latestCommitMessage : "Cập nhật mã nguồn"))
+                                    .details(String.format("Commit mới %s từ %s: %s", shortSha, author, msg))
                                     .createdAt(Instant.now())
                                     .build();
                     alertRepository.save(driftAlert);
-                    log.info("[Webhook - Push] Đã ghi nhận cảnh báo sai lệch (Drift Alert PENDING) cho commit {}", finalHeadSha);
+                    log.info("[Webhook - Push] Đã ghi nhận cảnh báo sai lệch (Drift Alert PENDING) cho commit {}", sha);
+                    if (webhookDispatcher != null) {
+                        webhookDispatcher.dispatchDriftAlert(
+                                repo.getRepositoryId(),
+                                linkedDocId,
+                                driftAlert.getSeverity(),
+                                driftAlert.getDetails(),
+                                repo.getRepoFullName() + " @" + shortSha
+                        );
+                    }
                     if (sseNotificationService != null) {
                         sseNotificationService.broadcastDriftAlert(repo.getWorkspaceId(), java.util.Map.of(
                                 "type", "DRIFT_ALERT_CREATED",
                                 "source", "PUSH",
                                 "workspaceId", repo.getWorkspaceId() != null ? repo.getWorkspaceId() : 1L,
                                 "repositoryId", repo.getRepositoryId(),
-                                "sourceCommit", finalHeadSha != null ? finalHeadSha : "",
+                                "sourceCommit", sha,
                                 "details", driftAlert.getDetails() != null ? driftAlert.getDetails() : ""
                         ));
                     }
@@ -474,11 +534,12 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
                 log.info("[Webhook - PR] Đã đẩy Job [{}] cho PR #{} (repo: {}) vào hàng đợi ngầm",
                         JOB_TYPE_PR_DRIFT_SCAN, prNumber, repo.getRepoFullName());
 
-                // Ghi nhận cảnh báo sai lệch (Drift Alert PENDING) cho Pull Request
+                // Ghi nhận cảnh báo sai lệch (Drift Alert PENDING) cho Pull Request (kể cả khi push commit mới vào PR đang mở)
                 if (alertRepository != null) {
                     boolean duplicate = alertRepository.findByRepositoryId(repo.getRepositoryId()).stream()
                             .anyMatch(a -> Long.valueOf(prNumber).equals(a.getSourcePrId())
-                                    && "PENDING".equalsIgnoreCase(a.getStatus()));
+                                    && "PENDING".equalsIgnoreCase(a.getStatus())
+                                    && (!StringUtils.hasText(headCommitHash) || headCommitHash.equals(a.getSourceCommit())));
                     if (!duplicate) {
                         Long linkedDocId = null;
                         if (documentRepository != null) {

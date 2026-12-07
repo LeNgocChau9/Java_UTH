@@ -53,6 +53,7 @@ export default function RepoManagementPage() {
   const [pullRequests, setPullRequests] = useState<PullRequestItem[]>([]);
   const [commits, setCommits] = useState<CommitItem[]>([]);
   const [webhookDeliveries, setWebhookDeliveries] = useState<WebhookDeliveryItem[]>([]);
+  const [settingUpWebhook, setSettingUpWebhook] = useState<boolean>(false);
   const [detailsLoading, setDetailsLoading] = useState<boolean>(false);
 
   // Sync state
@@ -301,6 +302,22 @@ export default function RepoManagementPage() {
   useEffect(() => {
     loadRepositories();
     checkTokenIntegrity();
+    if (typeof window !== "undefined") {
+      const renewed = sessionStorage.getItem("livingdocs:github_renew_success");
+      const missedRaw = sessionStorage.getItem("livingdocs:github_renew_missed_commits");
+      if (renewed === "true") {
+        sessionStorage.removeItem("livingdocs:github_renew_success");
+        sessionStorage.removeItem("livingdocs:github_renew_missed_commits");
+        const missedNum = missedRaw ? Number(missedRaw) : 0;
+        setGlobalNotice({
+          text:
+            missedNum > 0
+              ? `Đã cấp lại quyền GitHub thành công! Phát hiện & bù ${missedNum} commit bị thiếu và đã kích hoạt Webhook real-time.`
+              : "Đã cấp lại quyền GitHub & kích hoạt Webhook real-time thành công! Không có commit nào bị thiếu.",
+          type: "success",
+        });
+      }
+    }
     // Tự động kiểm tra định kỳ mỗi 60 giây trên giao diện
     const interval = setInterval(checkTokenIntegrity, 60000);
     return () => clearInterval(interval);
@@ -341,9 +358,14 @@ export default function RepoManagementPage() {
         console.warn("Silent session refresh before sync:", refErr);
       }
       const result: SyncResult = await repoService.syncRepository(repo.repositoryId);
+      const missedPart =
+        result.missedCommitsCount && result.missedCommitsCount > 0
+          ? ` Phát hiện & bù ${result.missedCommitsCount} commit bị thiếu (${(result.previousCommitSha || "").slice(0, 7)} → ${(result.latestCommitSha || "").slice(0, 7)})!`
+          : "";
+      const webhookPart = result.webhookMessage ? ` | ${result.webhookMessage}` : "";
       setSyncMessage({
         id: repo.repositoryId,
-        text: `Đã sync thành công: ${result.syncedPullRequestsCount} PRs, ${result.syncedCommitsCount} Commits!`,
+        text: `Đã sync: ${result.syncedPullRequestsCount} PRs, ${result.syncedCommitsCount} Commits.${missedPart}${webhookPart}`,
         type: "success",
       });
 
@@ -1123,12 +1145,48 @@ export default function RepoManagementPage() {
                 )
               ) : (
                 /* TAB 3: WEBHOOK DELIVERY LOGS */
-                webhookDeliveries.length === 0 ? (
-                  <div style={{ textAlign: "center", padding: "40px 16px", color: "#64748b", fontSize: 13 }}>
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 12, color: "#64748b" }}>
+                      Webhook real-time (<code>push</code> nhánh mặc định &amp; <code>pull_request</code> mọi nhánh)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={settingUpWebhook || !selectedRepo}
+                      onClick={async () => {
+                        if (!selectedRepo) return;
+                        setSettingUpWebhook(true);
+                        try {
+                          const res = await repoService.setupWebhook(selectedRepo.repositoryId);
+                          setSyncMessage({
+                            id: selectedRepo.repositoryId,
+                            text: res.message,
+                            type: res.registered ? "success" : "error",
+                          });
+                        } catch (err: any) {
+                          setSyncMessage({
+                            id: selectedRepo.repositoryId,
+                            text: err?.response?.data?.message || "Không thể kích hoạt GitHub Webhook.",
+                            type: "error",
+                          });
+                        } finally {
+                          setSettingUpWebhook(false);
+                        }
+                      }}
+                      className="ld-btn ld-btn-secondary"
+                      style={{ height: 32, padding: "0 12px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}
+                    >
+                      <Webhook size={13} />
+                      {settingUpWebhook ? "Đang gắn Webhook..." : "Kích hoạt Webhook Real-time"}
+                    </button>
+                  </div>
+
+                {webhookDeliveries.length === 0 ? (
+                  <div style={{ textAlign: "center", padding: "32px 16px", color: "#64748b", fontSize: 13 }}>
                     <Webhook size={32} style={{ margin: "0 auto 8px", opacity: 0.3 }} />
                     <p>Chưa có lịch sử giao nhận GitHub Webhook nào cho kho lưu trữ này.</p>
                     <p style={{ fontSize: 11, color: "#94a3b8" }}>
-                      Các sự kiện push / pull_request gửi tới <code>/api/webhooks/github</code> sẽ được ghi nhận tại đây.
+                      Bấm <strong>Kích hoạt Webhook Real-time</strong> phía trên (hoặc <strong>Cấp lại quyền &amp; Kết nối lại</strong>) để GitHub tự bắn sự kiện <code>push</code> / <code>pull_request</code> về <code>/api/webhooks/github</code>.
                     </p>
                   </div>
                 ) : (
@@ -1212,7 +1270,8 @@ export default function RepoManagementPage() {
                       );
                     })}
                   </div>
-                )
+                )}
+                </div>
               )}
             </div>
           ) : (

@@ -74,6 +74,10 @@ function CallbackContent() {
         const isRenewed = params.get("githubRenewed") === "true";
         if (isRenewed && typeof window !== "undefined") {
           sessionStorage.setItem("livingdocs:github_renew_success", "true");
+          const missed = params.get("missedCommits");
+          if (missed !== null) {
+            sessionStorage.setItem("livingdocs:github_renew_missed_commits", missed);
+          }
         }
 
         router.replace(redirect);

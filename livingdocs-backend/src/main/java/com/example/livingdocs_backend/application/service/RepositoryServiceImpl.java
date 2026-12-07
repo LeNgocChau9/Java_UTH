@@ -51,6 +51,30 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
     @Autowired(required = false)
     private TenantAccessService tenantAccessService;
 
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocumentChangeAlertRepository alertRepository;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocumentRepository documentRepository;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.notification.ExternalIntegrationWebhookDispatcher webhookDispatcher;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.sse.SseNotificationService sseNotificationService;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.application.port.JobQueue jobQueue;
+
+    @Autowired(required = false)
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    @org.springframework.beans.factory.annotation.Value("${app.public-backend-url:https://livingdocs-backend.onrender.com}")
+    private String publicBackendUrl;
+
+    @org.springframework.beans.factory.annotation.Value("${github.webhook.secret:}")
+    private String webhookSecret;
+
     private static final Long DEFAULT_WORKSPACE_ID = 1L;
 
     @Override
@@ -95,7 +119,50 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
 
         RepositoryEntity saved = repositoryRepository.save(entity);
         log.info("Đã thêm Repository [{}] vào Workspace [{}] thành công", repoFullName, workspaceId);
+
+        // Tự động đăng ký GitHub Webhook real-time (best-effort, không chặn luồng thêm repo)
+        try {
+            String token = resolveTokenForSync(saved, request.githubToken(), currentUserId);
+            String[] parts = parseOwnerAndRepo(saved.getRepoFullName());
+            ensureWebhookQuietly(saved, token, parts[0], parts[1]);
+        } catch (Exception ignored) {
+        }
+
         return mapToRepoResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public GitHubClientPort.WebhookSetupResult setupRepositoryWebhook(Long repositoryId, Long currentUserId) {
+        if (tenantAccessService != null) {
+            tenantAccessService.requireRepositoryAccess(repositoryId);
+        }
+        RepositoryEntity repo = repositoryRepository.findById(repositoryId)
+                .orElseThrow(() -> new GitHubApiException("Không tìm thấy repository với ID: " + repositoryId, 404));
+        if (tenantAccessService != null) {
+            tenantAccessService.requireWorkspaceAccess(repo.getWorkspaceId());
+        }
+        String[] parts = parseOwnerAndRepo(repo.getRepoFullName());
+        String token = resolveTokenForSync(repo, null, currentUserId);
+        return ensureWebhookQuietly(repo, token, parts[0], parts[1]);
+    }
+
+    private GitHubClientPort.WebhookSetupResult ensureWebhookQuietly(
+            RepositoryEntity repo, String token, String owner, String repoName) {
+        String base = StringUtils.hasText(publicBackendUrl)
+                ? publicBackendUrl.trim().replaceAll("/+$", "")
+                : "https://livingdocs-backend.onrender.com";
+        String webhookUrl = base + "/api/webhooks/github";
+        try {
+            GitHubClientPort.WebhookSetupResult res = gitHubClient.ensureRepositoryWebhook(
+                    token, owner, repoName, webhookUrl, webhookSecret);
+            log.info("[WebhookAutoSetup] Repo [{}]: registered={}, msg={}",
+                    repo.getRepoFullName(), res.registered(), res.message());
+            return res;
+        } catch (Exception ex) {
+            log.warn("[WebhookAutoSetup] Lỗi gắn Webhook cho [{}]: {}", repo.getRepoFullName(), ex.getMessage());
+            return new GitHubClientPort.WebhookSetupResult(false, null, webhookUrl, ex.getMessage());
+        }
     }
 
     @Override
@@ -122,27 +189,51 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
 
             log.info("Bắt đầu đồng bộ repository [{}] (ID: {})...", repo.getRepoFullName(), repositoryId);
 
-            // 1. Đồng bộ Pull Requests (cả open và closed)
-            int syncedPrs = syncPullRequests(repo, token, owner, repoName);
+            // Ghi nhận mốc commit cũ nhất gần đây trong DB trước khi đồng bộ (chỉ bắt commit thiếu cho repo đã có commit cũ)
+            List<CommitEntity> previousCommits = commitRepository.findByRepositoryIdOrderByCommittedAtDesc(repositoryId);
+            String previousCommitSha = (previousCommits != null && !previousCommits.isEmpty())
+                    ? previousCommits.get(0).getCommitHash()
+                    : null;
+            boolean hadExistingBaseline = StringUtils.hasText(previousCommitSha);
 
-            // 2. Đồng bộ Commits
-            int syncedCommits = syncCommits(repo, token, owner, repoName);
+            // 1. Đồng bộ Pull Requests (cả open và closed) + cảnh báo PR mở mới nếu repo đã từng đồng bộ
+            int syncedPrs = syncPullRequests(repo, token, owner, repoName, hadExistingBaseline);
 
-            // 3. Cập nhật last_synced_at
+            // 2. Đồng bộ Commits + đối chiếu số commit bị thiếu so với mốc cũ
+            CommitSyncSummary commitSummary = syncCommitsWithCatchUp(repo, token, owner, repoName, previousCommitSha);
+
+            // 3. Tự động đảm bảo GitHub Webhook real-time đã được gắn trên repo
+            GitHubClientPort.WebhookSetupResult webhookRes = ensureWebhookQuietly(repo, token, owner, repoName);
+
+            // 4. Cập nhật last_synced_at
             Instant now = Instant.now();
             repo.setLastSyncedAt(now);
             repo.setUpdatedAt(now);
             repositoryRepository.save(repo);
 
-            log.info("Hoàn tất đồng bộ [{}]: {} PRs, {} Commits", repo.getRepoFullName(), syncedPrs, syncedCommits);
+            String summaryMessage = commitSummary.missedCommitsCount() > 0
+                    ? String.format("Đồng bộ thành công! Phát hiện & bù %d commit bị thiếu (từ %s → %s).",
+                            commitSummary.missedCommitsCount(),
+                            shortSha(previousCommitSha),
+                            shortSha(commitSummary.latestCommitSha()))
+                    : "Đồng bộ repository thành công!";
+
+            log.info("Hoàn tất đồng bộ [{}]: {} PRs, {} Commits, {} commit bị thiếu, webhook={}",
+                    repo.getRepoFullName(), syncedPrs, commitSummary.syncedCount(),
+                    commitSummary.missedCommitsCount(), webhookRes.registered());
 
             return SyncRepoResponse.builder()
                     .repositoryId(repo.getRepositoryId())
                     .repoFullName(repo.getRepoFullName())
                     .syncedPullRequestsCount(syncedPrs)
-                    .syncedCommitsCount(syncedCommits)
+                    .syncedCommitsCount(commitSummary.syncedCount())
+                    .missedCommitsCount(commitSummary.missedCommitsCount())
+                    .previousCommitSha(previousCommitSha)
+                    .latestCommitSha(commitSummary.latestCommitSha())
+                    .webhookRegistered(webhookRes.registered())
+                    .webhookMessage(webhookRes.message())
                     .syncedAt(now)
-                    .message("Đồng bộ repository thành công!")
+                    .message(summaryMessage)
                     .build();
         }
     }
@@ -230,7 +321,7 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
         }
     }
 
-    private int syncPullRequests(RepositoryEntity repo, String token, String owner, String repoName) {
+    private int syncPullRequests(RepositoryEntity repo, String token, String owner, String repoName, boolean hadExistingBaseline) {
         List<GitHubPullRequestDto> prs;
         try {
             prs = gitHubClient.listPullRequests(token, owner, repoName, "all");
@@ -251,6 +342,7 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
 
         Set<Integer> processedPrNumbers = new HashSet<>();
         List<PullRequestEntity> entitiesToSave = new ArrayList<>();
+        List<GitHubPullRequestDto> newlyDiscoveredOpenPrs = new ArrayList<>();
 
         for (GitHubPullRequestDto prDto : prs) {
             if (prDto.number() == null || !processedPrNumbers.add(prDto.number())) {
@@ -258,6 +350,9 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
             }
 
             PullRequestEntity prEntity = existingPrMap.get(prDto.number());
+            boolean isNewPr = (prEntity == null);
+            boolean headUpdated = (!isNewPr && StringUtils.hasText(prDto.headCommitSha())
+                    && !prDto.headCommitSha().equals(prEntity.getHeadCommitHash()));
             if (prEntity == null) {
                 prEntity = PullRequestEntity.builder()
                         .repositoryId(repo.getRepositoryId())
@@ -281,16 +376,27 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
             prEntity.setUpdatedAt(Instant.now());
 
             entitiesToSave.add(prEntity);
+            if (hadExistingBaseline && (isNewPr || headUpdated) && "OPEN".equalsIgnoreCase(prEntity.getState())) {
+                newlyDiscoveredOpenPrs.add(prDto);
+            }
         }
 
         pullRequestRepository.saveAll(entitiesToSave);
+
+        if (!newlyDiscoveredOpenPrs.isEmpty()) {
+            notifyCaughtUpPullRequests(repo, newlyDiscoveredOpenPrs);
+        }
         return entitiesToSave.size();
     }
 
-    private int syncCommits(RepositoryEntity repo, String token, String owner, String repoName) {
-        List<GitHubCommitDto> commits = gitHubClient.listCommits(token, owner, repoName, repo.getDefaultBranch(), 100);
-        if (commits == null || commits.isEmpty()) {
-            return 0;
+    private record CommitSyncSummary(int syncedCount, int missedCommitsCount, String latestCommitSha) {}
+
+    private CommitSyncSummary syncCommitsWithCatchUp(
+            RepositoryEntity repo, String token, String owner, String repoName, String previousCommitSha) {
+        String defaultBranch = StringUtils.hasText(repo.getDefaultBranch()) ? repo.getDefaultBranch().trim() : "main";
+        List<GitHubCommitDto> commits = gitHubClient.listCommits(token, owner, repoName, defaultBranch, 100);
+        if (commits == null) {
+            commits = Collections.emptyList();
         }
 
         // ponytail: Tải tất cả Commits hiện có vào Map để update in-place, tránh
@@ -299,10 +405,46 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
                 .findByRepositoryId(repo.getRepositoryId()).stream()
                 .collect(Collectors.toMap(CommitEntity::getCommitHash, c -> c, (c1, c2) -> c1));
 
+        // Chỉ tính commit bị thiếu khi repo ĐÃ TỪNG có commit cũ trong hệ thống
+        int missedCommitsCount = 0;
+        List<GitHubCommitDto> missedCommitsChronological = new ArrayList<>();
+        String latestCommitSha = commits.isEmpty() ? previousCommitSha : commits.get(0).sha();
+
+        if (StringUtils.hasText(previousCommitSha) && StringUtils.hasText(latestCommitSha)
+                && !previousCommitSha.equals(latestCommitSha)) {
+            GitHubClientPort.CommitCompareResult compare = gitHubClient.compareCommits(
+                    token, owner, repoName, previousCommitSha, defaultBranch);
+            if (compare != null && compare.aheadBy() > 0) {
+                missedCommitsCount = compare.aheadBy();
+                if (compare.commits() != null && !compare.commits().isEmpty()) {
+                    missedCommitsChronological.addAll(compare.commits());
+                }
+            } else if (compare == null) {
+                // Fallback nếu baseSha không compare được (force-push / lịch sử dài)
+                for (GitHubCommitDto dto : commits) {
+                    if (!StringUtils.hasText(dto.sha()) || previousCommitSha.equals(dto.sha())
+                            || existingCommitMap.containsKey(dto.sha())) {
+                        break;
+                    }
+                    missedCommitsChronological.add(dto);
+                }
+                Collections.reverse(missedCommitsChronological);
+                missedCommitsCount = missedCommitsChronological.size();
+            }
+        }
+
+        // Gộp danh sách commits từ listCommits + compareCommits để lưu đầy đủ vào DB
+        List<GitHubCommitDto> allToSave = new ArrayList<>(commits);
+        for (GitHubCommitDto mc : missedCommitsChronological) {
+            if (StringUtils.hasText(mc.sha()) && allToSave.stream().noneMatch(c -> mc.sha().equals(c.sha()))) {
+                allToSave.add(mc);
+            }
+        }
+
         Set<String> processedHashes = new HashSet<>();
         List<CommitEntity> entitiesToSave = new ArrayList<>();
 
-        for (GitHubCommitDto commitDto : commits) {
+        for (GitHubCommitDto commitDto : allToSave) {
             if (!StringUtils.hasText(commitDto.sha()) || !processedHashes.add(commitDto.sha())) {
                 continue;
             }
@@ -325,8 +467,186 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
             entitiesToSave.add(commitEntity);
         }
 
-        commitRepository.saveAll(entitiesToSave);
-        return entitiesToSave.size();
+        if (!entitiesToSave.isEmpty()) {
+            commitRepository.saveAll(entitiesToSave);
+        }
+
+        if (missedCommitsCount > 0 && !missedCommitsChronological.isEmpty()) {
+            notifyCaughtUpCommits(repo, previousCommitSha, missedCommitsCount, missedCommitsChronological);
+        }
+
+        return new CommitSyncSummary(entitiesToSave.size(), missedCommitsCount, latestCommitSha);
+    }
+
+    private void notifyCaughtUpCommits(
+            RepositoryEntity repo,
+            String previousCommitSha,
+            int totalMissed,
+            List<GitHubCommitDto> missedCommits) {
+        Long linkedDocId = resolveLatestDocId(repo.getRepositoryId());
+        Set<String> existingPendingCommits = new HashSet<>();
+        if (alertRepository != null) {
+            for (var a : alertRepository.findByRepositoryId(repo.getRepositoryId())) {
+                if (a.getSourceCommit() != null && "PENDING".equalsIgnoreCase(a.getStatus())) {
+                    existingPendingCommits.add(a.getSourceCommit());
+                }
+            }
+        }
+
+        int displayTotal = Math.max(totalMissed, missedCommits.size());
+        String oldShort = shortSha(previousCommitSha);
+        int idx = 0;
+        for (GitHubCommitDto c : missedCommits) {
+            idx++;
+            String sha = c.sha();
+            if (!StringUtils.hasText(sha) || existingPendingCommits.contains(sha)) {
+                continue;
+            }
+            existingPendingCommits.add(sha);
+            String curShort = shortSha(sha);
+            String author = StringUtils.hasText(c.authorName()) ? c.authorName() : "Developer";
+            String msg = StringUtils.hasText(c.message()) ? c.message().trim() : "Cập nhật mã nguồn";
+            String details = String.format("[Bù commit thiếu %d/%d so với %s] Commit %s từ %s: %s",
+                    idx, displayTotal, oldShort, curShort, author, msg);
+
+            if (alertRepository != null) {
+                var alert = com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity.builder()
+                        .repositoryId(repo.getRepositoryId())
+                        .documentId(linkedDocId)
+                        .sourceCommit(sha)
+                        .classification("SEMANTIC")
+                        .severity("HIGH")
+                        .status("PENDING")
+                        .details(details)
+                        .createdAt(Instant.now())
+                        .build();
+                alertRepository.save(alert);
+            }
+            if (webhookDispatcher != null) {
+                webhookDispatcher.dispatchDriftAlert(
+                        repo.getRepositoryId(),
+                        linkedDocId,
+                        "HIGH",
+                        details,
+                        repo.getRepoFullName() + " @" + curShort + " (" + idx + "/" + displayTotal + ")"
+                );
+            }
+            if (sseNotificationService != null) {
+                sseNotificationService.broadcastDriftAlert(repo.getWorkspaceId(), Map.of(
+                        "type", "DRIFT_ALERT_CREATED",
+                        "source", "SYNC_CATCHUP",
+                        "workspaceId", repo.getWorkspaceId() != null ? repo.getWorkspaceId() : 1L,
+                        "repositoryId", repo.getRepositoryId(),
+                        "sourceCommit", sha,
+                        "missedCommitsCount", displayTotal,
+                        "details", details
+                ));
+            }
+        }
+
+        // Kích hoạt Auto-Update Pipeline cho commit mới nhất vừa bắt bù
+        if (jobQueue != null && objectMapper != null) {
+            try {
+                GitHubCommitDto latest = missedCommits.get(missedCommits.size() - 1);
+                var autoDocPayload = com.example.livingdocs_backend.application.dto.drift.AutoDocUpdateJobPayload.builder()
+                        .repositoryId(repo.getRepositoryId())
+                        .repoFullName(repo.getRepoFullName())
+                        .eventType("sync_catchup")
+                        .headCommitSha(latest.sha())
+                        .baseCommitSha(previousCommitSha)
+                        .commitAuthor(StringUtils.hasText(latest.authorName()) ? latest.authorName() : "Developer")
+                        .commitMessage(StringUtils.hasText(latest.message()) ? latest.message() : "Đồng bộ bù " + displayTotal + " commit")
+                        .changedFiles(Collections.emptyList())
+                        .build();
+                jobQueue.enqueue(GitHubWebhookServiceImpl.JOB_TYPE_AUTO_DOC_UPDATE,
+                        objectMapper.writeValueAsString(autoDocPayload));
+            } catch (Exception ex) {
+                log.warn("[SyncCatchUp] Lỗi đẩy job AUTO_DOC_UPDATE cho [{}]: {}", repo.getRepoFullName(), ex.getMessage());
+            }
+        }
+    }
+
+    private void notifyCaughtUpPullRequests(RepositoryEntity repo, List<GitHubPullRequestDto> newPrs) {
+        Long linkedDocId = resolveLatestDocId(repo.getRepositoryId());
+        var existingAlerts = alertRepository != null ? alertRepository.findByRepositoryId(repo.getRepositoryId()) : Collections.<com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity>emptyList();
+
+        for (GitHubPullRequestDto pr : newPrs) {
+            boolean dup = existingAlerts.stream().anyMatch(a -> Long.valueOf(pr.number()).equals(a.getSourcePrId())
+                    && "PENDING".equalsIgnoreCase(a.getStatus())
+                    && (!StringUtils.hasText(pr.headCommitSha()) || pr.headCommitSha().equals(a.getSourceCommit())));
+            if (dup) {
+                continue;
+            }
+            String author = StringUtils.hasText(pr.authorLogin()) ? pr.authorLogin() : "Developer";
+            String title = StringUtils.hasText(pr.title()) ? pr.title() : "No Title";
+            String details = String.format("[Đồng bộ bù] Pull Request #%d từ %s: %s", pr.number(), author, title);
+
+            if (alertRepository != null) {
+                var prAlert = com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity.builder()
+                        .repositoryId(repo.getRepositoryId())
+                        .documentId(linkedDocId)
+                        .sourcePrId(pr.number().longValue())
+                        .sourceCommit(pr.headCommitSha())
+                        .classification("SEMANTIC")
+                        .severity("HIGH")
+                        .status("PENDING")
+                        .details(details)
+                        .createdAt(Instant.now())
+                        .build();
+                alertRepository.save(prAlert);
+            }
+            if (webhookDispatcher != null) {
+                webhookDispatcher.dispatchDriftAlert(
+                        repo.getRepositoryId(),
+                        linkedDocId,
+                        "HIGH",
+                        details,
+                        repo.getRepoFullName() + " PR #" + pr.number()
+                );
+            }
+            if (sseNotificationService != null) {
+                sseNotificationService.broadcastDriftAlert(repo.getWorkspaceId(), Map.of(
+                        "type", "DRIFT_ALERT_CREATED",
+                        "source", "PULL_REQUEST_SYNC",
+                        "workspaceId", repo.getWorkspaceId() != null ? repo.getWorkspaceId() : 1L,
+                        "repositoryId", repo.getRepositoryId(),
+                        "sourcePrId", pr.number(),
+                        "details", details
+                ));
+            }
+            if (jobQueue != null && objectMapper != null) {
+                try {
+                    var jobPayload = com.example.livingdocs_backend.application.dto.drift.PrDriftScanJobPayload.builder()
+                            .repositoryId(repo.getRepositoryId())
+                            .repoFullName(repo.getRepoFullName())
+                            .prNumber(pr.number())
+                            .prTitle(title)
+                            .authorUsername(author)
+                            .headCommitHash(pr.headCommitSha())
+                            .baseCommitHash(pr.baseCommitSha())
+                            .action("synchronize")
+                            .build();
+                    jobQueue.enqueue(GitHubWebhookServiceImpl.JOB_TYPE_PR_DRIFT_SCAN,
+                            objectMapper.writeValueAsString(jobPayload));
+                } catch (Exception ex) {
+                    log.warn("[SyncCatchUp] Lỗi đẩy job PR_DRIFT_SCAN cho PR #{}: {}", pr.number(), ex.getMessage());
+                }
+            }
+        }
+    }
+
+    private Long resolveLatestDocId(Long repositoryId) {
+        if (documentRepository == null) {
+            return null;
+        }
+        var docs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repositoryId);
+        return (docs != null && !docs.isEmpty()) ? docs.get(0).getDocId() : null;
+    }
+
+    private String shortSha(String sha) {
+        if (!StringUtils.hasText(sha)) return "N/A";
+        String clean = sha.trim();
+        return clean.length() > 7 ? clean.substring(0, 7) : clean;
     }
 
     private Long resolveOrCreateConnection(Long workspaceId, Long userId, String token, String repoFullName) {

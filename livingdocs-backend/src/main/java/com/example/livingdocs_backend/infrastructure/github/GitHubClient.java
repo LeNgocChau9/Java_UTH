@@ -1323,4 +1323,177 @@ public class GitHubClient implements GitHubClientPort {
 
         return null;
     }
+
+    @Override
+    public WebhookSetupResult ensureRepositoryWebhook(
+            String token,
+            String owner,
+            String repo,
+            String webhookUrl,
+            String secret) {
+        if (!StringUtils.hasText(token) || "DUMMY_TOKEN".equalsIgnoreCase(token.trim())) {
+            return new WebhookSetupResult(false, null, webhookUrl, "Chưa có GitHub Token hợp lệ để tự động gắn Webhook.");
+        }
+        if (!StringUtils.hasText(webhookUrl)) {
+            return new WebhookSetupResult(false, null, "", "Chưa cấu hình URL Backend công khai cho Webhook.");
+        }
+        String normalizedUrl = webhookUrl.trim().replaceAll("/+$", "");
+
+        Map<String, Object> config = new HashMap<>();
+        config.put("url", normalizedUrl);
+        config.put("content_type", "json");
+        config.put("insecure_ssl", "0");
+        if (StringUtils.hasText(secret)) {
+            config.put("secret", secret.trim());
+        }
+
+        try {
+            JsonNode hooks = restClient.get()
+                    .uri("/repos/{owner}/{repo}/hooks?per_page=50", owner, repo)
+                    .header(HttpHeaders.USER_AGENT, "LivingDocs-GitHubClient/1.0")
+                    .header(HttpHeaders.ACCEPT, "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token.trim())
+                    .retrieve()
+                    .body(JsonNode.class);
+
+            if (hooks != null && hooks.isArray()) {
+                for (JsonNode hook : hooks) {
+                    String existingUrl = hook.path("config").path("url").asText("").trim().replaceAll("/+$", "");
+                    if (normalizedUrl.equalsIgnoreCase(existingUrl)) {
+                        Long hookId = hook.path("id").isNumber() ? hook.path("id").asLong() : null;
+                        boolean active = hook.path("active").asBoolean(false);
+                        boolean hasPush = false;
+                        boolean hasPr = false;
+                        JsonNode eventsNode = hook.path("events");
+                        if (eventsNode.isArray()) {
+                            for (JsonNode ev : eventsNode) {
+                                String e = ev.asText("");
+                                if ("push".equalsIgnoreCase(e) || "*".equals(e)) hasPush = true;
+                                if ("pull_request".equalsIgnoreCase(e) || "*".equals(e)) hasPr = true;
+                            }
+                        }
+                        if (active && hasPush && hasPr) {
+                            return new WebhookSetupResult(true, hookId, normalizedUrl, "GitHub Webhook real-time đã được kích hoạt sẵn.");
+                        }
+                        if (hookId != null) {
+                            Map<String, Object> patchBody = new HashMap<>();
+                            patchBody.put("active", true);
+                            patchBody.put("events", List.of("push", "pull_request"));
+                            patchBody.put("config", config);
+                            restClient.patch()
+                                    .uri("/repos/{owner}/{repo}/hooks/{hookId}", owner, repo, hookId)
+                                    .header(HttpHeaders.USER_AGENT, "LivingDocs-GitHubClient/1.0")
+                                    .header(HttpHeaders.ACCEPT, "application/vnd.github+json")
+                                    .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+                                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token.trim())
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .body(patchBody)
+                                    .retrieve()
+                                    .toBodilessEntity();
+                            return new WebhookSetupResult(true, hookId, normalizedUrl, "Đã cập nhật & kích hoạt GitHub Webhook real-time.");
+                        }
+                    }
+                }
+            }
+
+            Map<String, Object> createBody = new HashMap<>();
+            createBody.put("name", "web");
+            createBody.put("active", true);
+            createBody.put("events", List.of("push", "pull_request"));
+            createBody.put("config", config);
+
+            JsonNode created = restClient.post()
+                    .uri("/repos/{owner}/{repo}/hooks", owner, repo)
+                    .header(HttpHeaders.USER_AGENT, "LivingDocs-GitHubClient/1.0")
+                    .header(HttpHeaders.ACCEPT, "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token.trim())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(createBody)
+                    .retrieve()
+                    .body(JsonNode.class);
+
+            Long hookId = created != null && created.path("id").isNumber() ? created.path("id").asLong() : null;
+            log.info("[GitHubClient] Đã tự động đăng ký Webhook #{} cho {}/{} -> {}", hookId, owner, repo, normalizedUrl);
+            return new WebhookSetupResult(true, hookId, normalizedUrl, "Đã tự động đăng ký GitHub Webhook real-time thành công!");
+        } catch (RestClientResponseException ex) {
+            int code = ex.getStatusCode().value();
+            if (code == 422) {
+                return new WebhookSetupResult(true, null, normalizedUrl, "GitHub Webhook đã tồn tại trên repository.");
+            }
+            if (code == 403 || code == 404) {
+                log.warn("[GitHubClient] Không thể tự gắn Webhook cho {}/{} (HTTP {}): thiếu quyền admin:repo_hook hoặc không phải chủ repo", owner, repo, code);
+                return new WebhookSetupResult(false, null, normalizedUrl,
+                        "Token GitHub chưa có quyền admin:repo_hook — hãy bấm 'Cấp lại quyền & Kết nối lại' để cấp quyền tự gắn Webhook.");
+            }
+            log.warn("[GitHubClient] Lỗi đăng ký Webhook cho {}/{} (HTTP {}): {}", owner, repo, code, ex.getMessage());
+            return new WebhookSetupResult(false, null, normalizedUrl, "Lỗi đăng ký GitHub Webhook (HTTP " + code + ").");
+        } catch (Exception ex) {
+            log.warn("[GitHubClient] Lỗi kết nối khi đăng ký Webhook cho {}/{}: {}", owner, repo, ex.getMessage());
+            return new WebhookSetupResult(false, null, normalizedUrl, "Không thể kết nối GitHub để đăng ký Webhook: " + ex.getMessage());
+        }
+    }
+
+    @Override
+    public CommitCompareResult compareCommits(
+            String token,
+            String owner,
+            String repo,
+            String baseSha,
+            String headRef) {
+        if (!StringUtils.hasText(baseSha) || !StringUtils.hasText(headRef)) {
+            return null;
+        }
+        try {
+            String spec = baseSha.trim() + "..." + headRef.trim();
+            String uri = UriComponentsBuilder.fromPath("/repos/{owner}/{repo}/compare/{spec}")
+                    .buildAndExpand(owner, repo, spec)
+                    .toUriString();
+
+            JsonNode resp = executeWithAuth(token, uri)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .retrieve()
+                    .body(JsonNode.class);
+
+            if (resp == null) {
+                return null;
+            }
+            int aheadBy = resp.path("ahead_by").asInt(0);
+            List<GitHubCommitDto> resultCommits = new ArrayList<>();
+            JsonNode commitsNode = resp.path("commits");
+            if (commitsNode.isArray()) {
+                for (JsonNode item : commitsNode) {
+                    String sha = item.path("sha").asText("");
+                    if (!StringUtils.hasText(sha)) continue;
+                    JsonNode commitObj = item.path("commit");
+                    JsonNode authorObj = commitObj.path("author");
+                    String authorName = authorObj.path("name").asText(item.path("author").path("login").asText("Unknown"));
+                    String authorEmail = authorObj.path("email").asText("");
+                    String message = commitObj.path("message").asText("");
+                    Instant authorDate = null;
+                    String dateStr = authorObj.path("date").asText("");
+                    if (StringUtils.hasText(dateStr)) {
+                        try {
+                            authorDate = Instant.parse(dateStr);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    resultCommits.add(GitHubCommitDto.builder()
+                            .sha(sha)
+                            .message(message)
+                            .authorName(authorName)
+                            .authorEmail(authorEmail)
+                            .authorDate(authorDate)
+                            .htmlUrl(item.path("html_url").asText(""))
+                            .parentShas(Collections.emptyList())
+                            .build());
+                }
+            }
+            return new CommitCompareResult(aheadBy, resultCommits);
+        } catch (Exception ex) {
+            log.debug("[GitHubClient] Không thể compare {}...{} cho {}/{}: {}", baseSha, headRef, owner, repo, ex.getMessage());
+            return null;
+        }
+    }
 }

@@ -175,4 +175,35 @@ public interface GitHubClientPort {
     ) {
         return null;
     }
+
+    record WebhookSetupResult(boolean registered, Long hookId, String webhookUrl, String message) {}
+
+    record CommitCompareResult(int aheadBy, List<GitHubCommitDto> commits) {}
+
+    /**
+     * Đảm bảo GitHub Webhook (push + pull_request) đã được đăng ký cho repository.
+     */
+    default WebhookSetupResult ensureRepositoryWebhook(
+            String token,
+            String owner,
+            String repo,
+            String webhookUrl,
+            String secret
+    ) {
+        return new WebhookSetupResult(false, null, webhookUrl, "Chưa hỗ trợ tự động đăng ký webhook");
+    }
+
+    /**
+     * So sánh 2 mốc commit trên GitHub (GET /repos/{owner}/{repo}/compare/{base}...{head})
+     * để xác định chính xác số commit bị thiếu và danh sách commit theo thứ tự thời gian.
+     */
+    default CommitCompareResult compareCommits(
+            String token,
+            String owner,
+            String repo,
+            String baseSha,
+            String headRef
+    ) {
+        return null;
+    }
 }

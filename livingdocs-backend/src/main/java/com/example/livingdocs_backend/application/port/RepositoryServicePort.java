@@ -72,6 +72,13 @@ public interface RepositoryServicePort {
      * Lấy nội dung mã nguồn thực tế của một file trong kho lưu trữ.
      */
     String getFileContent(Long repositoryId, String filePath, String branch, Long currentUserId);
+
+    /**
+     * Tự động đăng ký hoặc xác minh GitHub Webhook real-time (push + pull_request) cho repository.
+     */
+    default GitHubClientPort.WebhookSetupResult setupRepositoryWebhook(Long repositoryId, Long currentUserId) {
+        return new GitHubClientPort.WebhookSetupResult(false, null, "", "Chưa hỗ trợ");
+    }
 }
 
 

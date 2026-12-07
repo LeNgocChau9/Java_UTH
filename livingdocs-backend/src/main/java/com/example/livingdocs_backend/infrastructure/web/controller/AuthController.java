@@ -290,7 +290,7 @@ public class AuthController {
 
                     // 3. Tự động kéo danh sách Repositories từ tài khoản GitHub vừa liên kết về đúng Workspace
                     autoSyncGitHubRepositories(workspaceId, conn);
-                    syncAllWorkspaceRepositories(workspaceId, linkUserId);
+                    int totalMissedCommits = syncAllWorkspaceRepositories(workspaceId, linkUserId);
 
                     // 4. Lưu danh tính GitHub & cập nhật avatar nếu chưa có
                     currentUser.setGithubUserId(identity.id());
@@ -312,6 +312,7 @@ public class AuthController {
                     String callbackUrl = gitHubOAuthProperties.getFrontendCallbackUrl()
                             + "?token=" + urlEncode(newToken)
                             + "&githubRenewed=true"
+                            + "&missedCommits=" + totalMissedCommits
                             + "&redirect=" + urlEncode(target);
                     response.sendRedirect(callbackUrl);
                     return;
@@ -537,16 +538,21 @@ public class AuthController {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    private void syncAllWorkspaceRepositories(Long workspaceId, Long userId) {
+    private int syncAllWorkspaceRepositories(Long workspaceId, Long userId) {
+        int totalMissed = 0;
         try {
             List<RepositoryEntity> repos = repositoryRepository.findByWorkspaceId(workspaceId);
             for (RepositoryEntity repo : repos) {
                 try {
-                    repositoryServicePort.syncRepository(repo.getRepositoryId(), null, userId);
+                    var res = repositoryServicePort.syncRepository(repo.getRepositoryId(), null, userId);
+                    if (res != null && res.missedCommitsCount() > 0) {
+                        totalMissed += res.missedCommitsCount();
+                    }
                 } catch (Exception ignored) {
                 }
             }
         } catch (Exception ignored) {
         }
+        return totalMissed;
     }
 }

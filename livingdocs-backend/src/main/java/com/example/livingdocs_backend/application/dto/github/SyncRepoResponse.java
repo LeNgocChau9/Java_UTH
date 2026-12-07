@@ -13,6 +13,11 @@ public record SyncRepoResponse(
         String repoFullName,
         int syncedPullRequestsCount,
         int syncedCommitsCount,
+        int missedCommitsCount,
+        String previousCommitSha,
+        String latestCommitSha,
+        boolean webhookRegistered,
+        String webhookMessage,
         Instant syncedAt,
         String message
 ) {}

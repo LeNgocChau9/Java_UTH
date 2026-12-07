@@ -83,7 +83,19 @@ export interface SyncResult {
   repoFullName: string;
   syncedPullRequestsCount: number;
   syncedCommitsCount: number;
+  missedCommitsCount?: number;
+  previousCommitSha?: string | null;
+  latestCommitSha?: string | null;
+  webhookRegistered?: boolean;
+  webhookMessage?: string | null;
   syncedAt: string;
+  message: string;
+}
+
+export interface WebhookSetupResult {
+  registered: boolean;
+  hookId?: number | null;
+  webhookUrl: string;
   message: string;
 }
 
@@ -123,6 +135,11 @@ export const repoService = {
     const res = await apiClient.post<SyncResult>(`/api/repos/${id}/sync`, null, {
       params: token ? { token } : undefined,
     });
+    return res.data;
+  },
+
+  async setupWebhook(id: number): Promise<WebhookSetupResult> {
+    const res = await apiClient.post<WebhookSetupResult>(`/api/repos/${id}/setup-webhook`);
     return res.data;
   },
 
