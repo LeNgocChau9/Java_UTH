@@ -38,6 +38,8 @@ import {
   FileDiff,
   Check,
   FolderGit2,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { apiClient } from "@/services/apiClient";
 import { useSession } from "@/hooks/useSession";
@@ -140,21 +142,21 @@ const CLASSIFICATION_CONFIG: Record<
   }
 > = {
   SIGNATURE: {
-    label: "Chữ ký hàm (SIGNATURE)",
+    label: "Chữ ký hàm",
     description: "Thay đổi tên hàm, tham số, kiểu trả về",
     color: "#0284c7",
     bg: "#f0f9ff",
     border: "#bae6fd",
   },
   SEMANTIC: {
-    label: "Ngữ nghĩa logic (SEMANTIC)",
+    label: "Ngữ nghĩa logic",
     description: "Thay đổi luồng xử lý hoặc quy tắc nghiệp vụ",
     color: "#7c3aed",
     bg: "#f5f3ff",
     border: "#ddd6fe",
   },
   REFERENCE: {
-    label: "Tham chiếu cấu trúc (REFERENCE)",
+    label: "Tham chiếu cấu trúc",
     description: "Thay đổi bảng DB, thư mục hoặc thực thể liên kết",
     color: "#b45309",
     bg: "#fffbeb",
@@ -284,6 +286,7 @@ function CanhBaoSaiLechContent() {
   const [generatingDraftId, setGeneratingDraftId] = useState<number | null>(null);
   const [ignoringId, setIgnoringId] = useState<number | null>(null);
   const [copiedCodeSide, setCopiedCodeSide] = useState<"old" | "new" | null>(null);
+  const [fullscreenPane, setFullscreenPane] = useState<"doc" | "code" | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
 
@@ -311,6 +314,17 @@ function CanhBaoSaiLechContent() {
   const leftCodeDiffRef = useRef<HTMLDivElement>(null);
   const rightCodeDiffRef = useRef<HTMLDivElement>(null);
   const isSyncingCodeRef = useRef(false);
+
+  useEffect(() => {
+    if (!fullscreenPane) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setFullscreenPane(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreenPane]);
 
   const handleDocScroll = (source: "left" | "right") => {
     if (isSyncingDocRef.current) return;
@@ -1370,7 +1384,7 @@ function CanhBaoSaiLechContent() {
                 transition: "all 0.15s ease",
               }}
             >
-              Chữ ký hàm (SIGNATURE) ({counts.signature})
+              Chữ ký hàm ({counts.signature})
             </button>
 
             <button
@@ -1388,7 +1402,7 @@ function CanhBaoSaiLechContent() {
                 transition: "all 0.15s ease",
               }}
             >
-              Ngữ nghĩa logic (SEMANTIC) ({counts.semantic})
+              Ngữ nghĩa logic ({counts.semantic})
             </button>
 
             <button
@@ -1406,7 +1420,7 @@ function CanhBaoSaiLechContent() {
                 transition: "all 0.15s ease",
               }}
             >
-              Tham chiếu cấu trúc (REFERENCE) ({counts.reference})
+              Tham chiếu cấu trúc ({counts.reference})
             </button>
           </div>
 
@@ -2260,27 +2274,75 @@ function CanhBaoSaiLechContent() {
               )}
 
               {/* PHẦN 1: SO SÁNH DIFF TÀI LIỆU 2 CỘT CHUẨN GITHUB VỚI CUỘN ĐỒNG BỘ */}
-              <div style={{ marginBottom: 24 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              {fullscreenPane === "doc" && (
+                <div
+                  onClick={() => setFullscreenPane(null)}
+                  style={{
+                    position: "fixed",
+                    inset: 0,
+                    background: "rgba(15, 23, 42, 0.45)",
+                    zIndex: 55,
+                  }}
+                />
+              )}
+              <div
+                style={
+                  fullscreenPane === "doc"
+                    ? {
+                        position: "fixed",
+                        inset: 16,
+                        zIndex: 60,
+                        background: "#ffffff",
+                        borderRadius: 12,
+                        padding: 18,
+                        boxShadow: "0 20px 50px rgba(0, 0, 0, 0.25)",
+                        display: "flex",
+                        flexDirection: "column",
+                        overflow: "hidden",
+                      }
+                    : { marginBottom: 24 }
+                }
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                     <FileDiff size={17} style={{ color: "#087f5b" }} />
                     <h3 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
                       So sánh Diff 2 cột trực quan: Tài liệu hiện tại vs Đề xuất AI
                     </h3>
                   </div>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      color: "#047857",
-                      fontWeight: 600,
-                      background: "#eaf6ef",
-                      padding: "2px 8px",
-                      borderRadius: 4,
-                      border: "1px solid #b8dec5",
-                    }}
-                  >
-                    {selectedAlert.docDiff.sectionTitle}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: "#047857",
+                        fontWeight: 600,
+                        background: "#eaf6ef",
+                        padding: "2px 8px",
+                        borderRadius: 4,
+                        border: "1px solid #b8dec5",
+                      }}
+                    >
+                      {selectedAlert.docDiff.sectionTitle}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFullscreenPane((p) => (p === "doc" ? null : "doc"))}
+                      className="ld-btn ld-btn-secondary ld-btn-xs"
+                      title={fullscreenPane === "doc" ? "Thu nhỏ (ESC)" : "Mở toàn màn hình để dễ đối chiếu"}
+                      style={{
+                        fontSize: 11,
+                        padding: "4px 10px",
+                        gap: 5,
+                        background: fullscreenPane === "doc" ? "#0f766e" : "#ffffff",
+                        color: fullscreenPane === "doc" ? "#ffffff" : "#334155",
+                        border: fullscreenPane === "doc" ? "1px solid #0f766e" : "1px solid #cbd5e1",
+                        fontWeight: 600,
+                      }}
+                    >
+                      {fullscreenPane === "doc" ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                      {fullscreenPane === "doc" ? "Thu nhỏ (ESC)" : "Toàn màn hình"}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Diff Viewer 2 cột kiểu GitHub: Nền trung tính, chỉ tô màu các dòng thay đổi, cuộn 1 bên thì 2 bên cùng kéo */}
@@ -2291,6 +2353,7 @@ function CanhBaoSaiLechContent() {
                     overflow: "hidden",
                     background: "#ffffff",
                     boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
+                    ...(fullscreenPane === "doc" ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : {}),
                   }}
                 >
                   {/* THANH THAO TÁC NHANH (QUICK ACTIONS TOOLBAR) VÀ THỐNG KÊ DIFF */}
@@ -2571,6 +2634,7 @@ function CanhBaoSaiLechContent() {
                       display: "grid",
                       gridTemplateColumns: "1fr 1fr",
                       position: "relative",
+                      ...(fullscreenPane === "doc" ? { flex: 1, minHeight: 0 } : {}),
                     }}
                   >
                     {/* Cột trái: Tài liệu hiện tại */}
@@ -2578,7 +2642,8 @@ function CanhBaoSaiLechContent() {
                       ref={leftDocDiffRef}
                       onScroll={() => handleDocScroll("left")}
                       style={{
-                        maxHeight: 280,
+                        maxHeight: fullscreenPane === "doc" ? "100%" : 280,
+                        height: fullscreenPane === "doc" ? "100%" : undefined,
                         overflowY: "auto",
                         overflowX: "auto",
                         borderRight: "1px solid #e2e8f0",
@@ -2652,7 +2717,8 @@ function CanhBaoSaiLechContent() {
                       ref={rightDocDiffRef}
                       onScroll={() => handleDocScroll("right")}
                       style={{
-                        maxHeight: 280,
+                        maxHeight: fullscreenPane === "doc" ? "100%" : 280,
+                        height: fullscreenPane === "doc" ? "100%" : undefined,
                         overflowY: "auto",
                         overflowX: "auto",
                         background: "#ffffff",
@@ -2724,8 +2790,36 @@ function CanhBaoSaiLechContent() {
               </div>
 
               {/* PHẦN 2: ĐỐI CHIẾU THAY ĐỔI MÃ NGUỒN GIT CHUẨN GITHUB VỚI CUỘN ĐỒNG BỘ */}
-              <div style={{ marginBottom: 20 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              {fullscreenPane === "code" && (
+                <div
+                  onClick={() => setFullscreenPane(null)}
+                  style={{
+                    position: "fixed",
+                    inset: 0,
+                    background: "rgba(15, 23, 42, 0.45)",
+                    zIndex: 55,
+                  }}
+                />
+              )}
+              <div
+                style={
+                  fullscreenPane === "code"
+                    ? {
+                        position: "fixed",
+                        inset: 16,
+                        zIndex: 60,
+                        background: "#ffffff",
+                        borderRadius: 12,
+                        padding: 18,
+                        boxShadow: "0 20px 50px rgba(0, 0, 0, 0.25)",
+                        display: "flex",
+                        flexDirection: "column",
+                        overflow: "hidden",
+                      }
+                    : { marginBottom: 20 }
+                }
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <Code size={15} style={{ color: "#087f5b" }} />
                     <h3 style={{ fontSize: 13, fontWeight: 700, color: "#334155", margin: 0 }}>
@@ -2758,7 +2852,7 @@ function CanhBaoSaiLechContent() {
                       -{codeDiffStats.deleted}
                     </span>
                   </div>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                     <button
                       type="button"
                       onClick={() => copyCode(selectedAlert.codeDiff.newCode, "new")}
@@ -2767,6 +2861,24 @@ function CanhBaoSaiLechContent() {
                     >
                       {copiedCodeSide === "new" ? <Check size={12} className="text-emerald-600" /> : <FileCode size={12} />}
                       {copiedCodeSide === "new" ? "Đã chép code mới" : "Sao chép code"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFullscreenPane((p) => (p === "code" ? null : "code"))}
+                      className="ld-btn ld-btn-secondary ld-btn-xs"
+                      title={fullscreenPane === "code" ? "Thu nhỏ (ESC)" : "Mở toàn màn hình để dễ đối chiếu"}
+                      style={{
+                        fontSize: 11,
+                        padding: "4px 10px",
+                        gap: 5,
+                        background: fullscreenPane === "code" ? "#0f766e" : "#ffffff",
+                        color: fullscreenPane === "code" ? "#ffffff" : "#334155",
+                        border: fullscreenPane === "code" ? "1px solid #0f766e" : "1px solid #cbd5e1",
+                        fontWeight: 600,
+                      }}
+                    >
+                      {fullscreenPane === "code" ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                      {fullscreenPane === "code" ? "Thu nhỏ (ESC)" : "Toàn màn hình"}
                     </button>
                   </div>
                 </div>
@@ -2779,6 +2891,7 @@ function CanhBaoSaiLechContent() {
                     overflow: "hidden",
                     background: "#ffffff",
                     boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
+                    ...(fullscreenPane === "code" ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : {}),
                   }}
                 >
                   <div
@@ -2817,6 +2930,7 @@ function CanhBaoSaiLechContent() {
                       display: "grid",
                       gridTemplateColumns: "1fr 1fr",
                       position: "relative",
+                      ...(fullscreenPane === "code" ? { flex: 1, minHeight: 0 } : {}),
                     }}
                   >
                     {/* Cột trái: Code cũ */}
@@ -2824,7 +2938,8 @@ function CanhBaoSaiLechContent() {
                       ref={leftCodeDiffRef}
                       onScroll={() => handleCodeScroll("left")}
                       style={{
-                        maxHeight: 220,
+                        maxHeight: fullscreenPane === "code" ? "100%" : 220,
+                        height: fullscreenPane === "code" ? "100%" : undefined,
                         overflowY: "auto",
                         overflowX: "auto",
                         borderRight: "1px solid #e2e8f0",
@@ -2898,7 +3013,8 @@ function CanhBaoSaiLechContent() {
                       ref={rightCodeDiffRef}
                       onScroll={() => handleCodeScroll("right")}
                       style={{
-                        maxHeight: 220,
+                        maxHeight: fullscreenPane === "code" ? "100%" : 220,
+                        height: fullscreenPane === "code" ? "100%" : undefined,
                         overflowY: "auto",
                         overflowX: "auto",
                         background: "#ffffff",
