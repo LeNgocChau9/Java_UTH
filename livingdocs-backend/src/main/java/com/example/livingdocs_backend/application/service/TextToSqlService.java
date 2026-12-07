@@ -86,6 +86,14 @@ public class TextToSqlService {
                                                 Long workspaceId,
                                                 Long repositoryId,
                                                 Long userId) {
+        return generateSqlOrRoute(question, workspaceId, repositoryId, userId, Collections.emptyList());
+    }
+
+    public TextToSqlDecision generateSqlOrRoute(String question,
+                                                Long workspaceId,
+                                                Long repositoryId,
+                                                Long userId,
+                                                List<Map<String, String>> history) {
         if (!StringUtils.hasText(question)) {
             throw new IllegalArgumentException("Nội dung câu hỏi không được để trống.");
         }
@@ -104,11 +112,12 @@ public class TextToSqlService {
             context.put("user_id", userId);
         }
 
+        List<Map<String, String>> safeHistory = history != null ? history : List.of();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("question", cleanQuestion);
         payload.put("schema_ddl", sanitizedDdl);
         payload.put("context", context);
-        payload.put("history", List.of());
+        payload.put("history", safeHistory);
         payload.put("context_chunks", List.of());
         payload.put("code_entities", List.of());
 
@@ -140,8 +149,9 @@ public class TextToSqlService {
         }
 
         if (geminiDirectClient != null && geminiDirectClient.isAvailable(workspaceId)) {
-            Optional<GeminiDirectClient.TextToSqlFallbackResult> directOpt =
-                    geminiDirectClient.generateTextToSql(cleanQuestion, sanitizedDdl, workspaceId, repositoryId, userId);
+            Optional<GeminiDirectClient.TextToSqlFallbackResult> directOpt = (history != null && !history.isEmpty())
+                    ? geminiDirectClient.generateTextToSql(cleanQuestion, sanitizedDdl, workspaceId, repositoryId, userId, history)
+                    : geminiDirectClient.generateTextToSql(cleanQuestion, sanitizedDdl, workspaceId, repositoryId, userId);
             if (directOpt.isPresent()) {
                 GeminiDirectClient.TextToSqlFallbackResult r = directOpt.get();
                 String normalizedSql = "SQL_QUERY".equalsIgnoreCase(r.intent()) ? normalizeSqlFromAi(r.sql()) : null;

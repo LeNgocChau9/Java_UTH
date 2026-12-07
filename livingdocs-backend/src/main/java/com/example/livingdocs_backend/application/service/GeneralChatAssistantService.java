@@ -125,7 +125,30 @@ public class GeneralChatAssistantService {
                     }
                 }
 
-                Optional<String> geminiReply = geminiDirectClient.answerChat(cleanMessage, ragContext.toString());
+                List<Map<String, String>> history = Collections.emptyList();
+                if (payload.get("history") instanceof List<?> rawHistory && !rawHistory.isEmpty()) {
+                    List<Map<String, String>> parsedHistory = new ArrayList<>();
+                    for (Object h : rawHistory) {
+                        if (h instanceof Map<?, ?> m) {
+                            Object r = m.get("role");
+                            Object c = m.get("content");
+                            if (c != null && !String.valueOf(c).isBlank()) {
+                                parsedHistory.add(Map.of(
+                                        "role", r != null ? String.valueOf(r) : "user",
+                                        "content", String.valueOf(c)
+                                ));
+                            }
+                        }
+                    }
+                    history = parsedHistory;
+                }
+
+                Optional<String> geminiReply = geminiDirectClient.answerChat(
+                        cleanMessage,
+                        ragContext.toString(),
+                        history,
+                        explicitWorkspace ? workspaceId : null
+                );
                 if (geminiReply.isPresent() && !geminiReply.get().isBlank()) {
                     return Map.of(
                             "status", "success",

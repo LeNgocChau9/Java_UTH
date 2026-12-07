@@ -62,6 +62,29 @@ public class SafeSqlExecutorService {
             throw new IllegalArgumentException("Thiếu phạm vi người dùng hoặc doanh nghiệp hợp lệ để truy vấn dữ liệu.");
         }
 
+        return runScopedQuery(validatedSql, workspaceId, repositoryId);
+    }
+
+    /**
+     * Thực thi truy vấn chỉ đọc ở phạm vi toàn hệ thống (chỉ dành cho tài khoản ADMIN đã xác thực
+     * ở chế độ "Tất cả doanh nghiệp").
+     */
+    public List<Map<String, Object>> executeReadOnlyGlobal(SqlSafetyValidator.ValidatedSql validatedSql,
+                                                           Long userId,
+                                                           Long repositoryId) {
+        if (validatedSql == null) {
+            throw new IllegalArgumentException("Truy vấn SQL đã xác thực không được rỗng.");
+        }
+        if (userId == null) {
+            throw new IllegalArgumentException("Thiếu thông tin người dùng hợp lệ để truy vấn dữ liệu.");
+        }
+
+        return runScopedQuery(validatedSql, null, repositoryId);
+    }
+
+    private List<Map<String, Object>> runScopedQuery(SqlSafetyValidator.ValidatedSql validatedSql,
+                                                     Long workspaceId,
+                                                     Long repositoryId) {
         ScopedQuery scoped = buildScopedQuery(validatedSql, workspaceId, repositoryId);
 
         List<Map<String, Object>> rows = readOnlyTransactionTemplate.execute(status -> {
@@ -158,6 +181,52 @@ public class SafeSqlExecutorService {
     }
 
     private String buildShadowCte(String table, Long workspaceId, Long repositoryId, List<Object> args) {
+        if (workspaceId == null) {
+            return switch (table) {
+                case "roles", "supported_languages", "workspaces", "workspace_members",
+                        "doc_templates", "document_template_versions", "doc_collections",
+                        "document_update_policies", "manager_approval_policies",
+                        "manager_approval_delegations", "jobs" ->
+                        table + " AS (SELECT t.* FROM public." + table + " t)";
+                case "v_member_directory" ->
+                        "v_member_directory AS (SELECT u.user_id, u.full_name, u.email, u.status, u.workspace_id, u.github_username, r.role_name, u.created_at FROM public.users u LEFT JOIN public.roles r ON r.role_id = u.role_id)";
+                case "repositories" -> {
+                    if (repositoryId != null) {
+                        args.add(repositoryId);
+                        yield "repositories AS (SELECT r.* FROM public.repositories r WHERE r.repository_id = ?)";
+                    }
+                    yield "repositories AS (SELECT r.* FROM public.repositories r)";
+                }
+                case "documents" -> {
+                    if (repositoryId != null) {
+                        args.add(repositoryId);
+                        yield "documents AS (SELECT d.* FROM public.documents d WHERE d.repo_id = ?)";
+                    }
+                    yield "documents AS (SELECT d.* FROM public.documents d)";
+                }
+                case "pull_requests", "commits", "code_entities", "document_change_alerts", "v_unified_drift_alerts" -> {
+                    if (repositoryId != null) {
+                        args.add(repositoryId);
+                        yield table + " AS (SELECT t.* FROM public." + table + " t WHERE t.repository_id = ?)";
+                    }
+                    yield table + " AS (SELECT t.* FROM public." + table + " t)";
+                }
+                case "drift_alerts" -> {
+                    if (repositoryId != null) {
+                        args.add(repositoryId);
+                        yield "drift_alerts AS (SELECT da.* FROM public.drift_alerts da WHERE da.repo_id = ?)";
+                    }
+                    yield "drift_alerts AS (SELECT da.* FROM public.drift_alerts da)";
+                }
+                case "knowledge_chunks" ->
+                        "knowledge_chunks AS (SELECT kc.chunk_id, kc.repository_id, kc.document_id, kc.source_path, kc.content, kc.commit_hash, kc.created_at FROM public.knowledge_chunks kc)";
+                case "document_versions", "reviews", "doc_code_links", "changelogs", "review_comments",
+                        "document_change_policies", "webhook_deliveries" ->
+                        table + " AS (SELECT t.* FROM public." + table + " t)";
+                default -> throw new IllegalArgumentException("Bảng '" + table + "' không được hỗ trợ cô lập phạm vi.");
+            };
+        }
+
         return switch (table) {
             case "workspaces" -> {
                 args.add(workspaceId);

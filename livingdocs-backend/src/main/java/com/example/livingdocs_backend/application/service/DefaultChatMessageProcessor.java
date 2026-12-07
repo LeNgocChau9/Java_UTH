@@ -51,7 +51,7 @@ public class DefaultChatMessageProcessor implements ChatMessageProcessor {
             payload.put("docId", task.docId());
         }
 
-        List<Map<String, String>> history = loadRecentHistory(task.conversationId(), task.userMessageId());
+        List<Map<String, String>> history = loadRecentHistory(jdbcTemplate, task.conversationId(), task.userMessageId());
         if (!history.isEmpty()) {
             payload.put("history", history);
         }
@@ -79,7 +79,8 @@ public class DefaultChatMessageProcessor implements ChatMessageProcessor {
         return new ChatProcessResult(reply, "GENERAL", null, provider, model, true);
     }
 
-    private List<Map<String, String>> loadRecentHistory(Long conversationId, Long excludeMessageId) {
+    public static List<Map<String, String>> loadRecentHistory(
+            JdbcTemplate jdbcTemplate, Long conversationId, Long excludeMessageId) {
         if (jdbcTemplate == null || conversationId == null) {
             return List.of();
         }

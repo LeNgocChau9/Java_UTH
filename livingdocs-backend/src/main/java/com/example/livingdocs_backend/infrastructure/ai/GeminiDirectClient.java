@@ -168,11 +168,41 @@ public class GeminiDirectClient {
     }
 
     public Optional<String> callGemini(String systemPrompt, String userPrompt, Double temperature, Long workspaceId) {
+        return callGemini(systemPrompt, Collections.emptyList(), userPrompt, temperature, workspaceId);
+    }
+
+    public Optional<String> callGemini(
+            String systemPrompt,
+            List<Map<String, String>> history,
+            String userPrompt,
+            Double temperature,
+            Long workspaceId) {
         List<String> availableKeys = getAllAvailableKeys(workspaceId);
         if (availableKeys.isEmpty()) {
             log.warn("[GeminiDirectClient] Không có API Key Gemini khả dụng");
             return Optional.empty();
         }
+
+        List<Map<String, Object>> contents = new ArrayList<>();
+        if (history != null && !history.isEmpty()) {
+            for (Map<String, String> turn : history) {
+                if (turn == null) continue;
+                String text = turn.get("content");
+                if (!StringUtils.hasText(text)) continue;
+                String role = turn.get("role");
+                String geminiRole = ("assistant".equalsIgnoreCase(role) || "model".equalsIgnoreCase(role))
+                        ? "model"
+                        : "user";
+                contents.add(Map.of(
+                        "role", geminiRole,
+                        "parts", List.of(Map.of("text", text.trim()))
+                ));
+            }
+        }
+        contents.add(Map.of(
+                "role", "user",
+                "parts", List.of(Map.of("text", userPrompt))
+        ));
 
         int maxKeyAttempts = Math.min(availableKeys.size(), 3);
         for (int keyAttempt = 0; keyAttempt < maxKeyAttempts; keyAttempt++) {
@@ -190,9 +220,7 @@ public class GeminiDirectClient {
                                 "parts", List.of(Map.of("text", systemPrompt))
                         ));
                     }
-                    bodyMap.put("contents", List.of(
-                            Map.of("parts", List.of(Map.of("text", userPrompt)))
-                    ));
+                    bodyMap.put("contents", contents);
                     bodyMap.put("generationConfig", Map.of(
                             "temperature", temperature != null ? temperature : 0.3,
                             "maxOutputTokens", 8192
@@ -290,9 +318,17 @@ public class GeminiDirectClient {
      * Hỗ trợ hỏi đáp thông minh (Chatbot Assistant) kết hợp ngữ cảnh RAG từ tài liệu và mã nguồn.
      */
     public Optional<String> answerChat(String userMessage, String ragContext) {
-        String systemPrompt = "Bạn là Trợ lý AI Thông minh của nền tảng LivingDocs (AI Documentation Platform).\n"
+        return answerChat(userMessage, ragContext, Collections.emptyList(), null);
+    }
+
+    public Optional<String> answerChat(
+            String userMessage,
+            String ragContext,
+            List<Map<String, String>> history,
+            Long workspaceId) {
+        String systemPrompt = "Bạn là ZaZa AI — Trợ lý AI Thông minh của nền tảng LivingDocs (AI Documentation Platform).\n"
                 + "Bạn am hiểu sâu sắc về kiến trúc phần mềm, quy trình Living Documentation, phân tích AST, kiểm soát sai lệch tài liệu (Drift Detection), và các công nghệ Java, TypeScript, Next.js, Spring Boot.\n"
-                + "Hãy trả lời người dùng một cách thân thiện, chính xác, ngắn gọn nhưng đầy đủ chuyên môn bằng tiếng Việt có định dạng Markdown đẹp mắt.";
+                + "Hãy ghi nhớ ngữ cảnh các tin nhắn trước trong cùng cuộc trò chuyện và trả lời người dùng một cách thân thiện, chính xác, ngắn gọn nhưng đầy đủ chuyên môn bằng tiếng Việt có định dạng Markdown đẹp mắt.";
 
         String userPrompt = userMessage;
         if (StringUtils.hasText(ragContext)) {
@@ -301,7 +337,7 @@ public class GeminiDirectClient {
                     + "Câu hỏi của người dùng: " + userMessage;
         }
 
-        return callGemini(systemPrompt, userPrompt, 0.4);
+        return callGemini(systemPrompt, history, userPrompt, 0.4, workspaceId);
     }
 
     /**
@@ -329,6 +365,17 @@ public class GeminiDirectClient {
             Long repositoryId,
             Long userId
     ) {
+        return generateTextToSql(question, schemaDdl, workspaceId, repositoryId, userId, Collections.emptyList());
+    }
+
+    public Optional<TextToSqlFallbackResult> generateTextToSql(
+            String question,
+            String schemaDdl,
+            Long workspaceId,
+            Long repositoryId,
+            Long userId,
+            List<Map<String, String>> history
+    ) {
         if (!StringUtils.hasText(question) || !isAvailable(workspaceId)) {
             return Optional.empty();
         }
@@ -337,10 +384,10 @@ public class GeminiDirectClient {
                 + "Trả về DUY NHẤT một đối tượng JSON hợp lệ (không markdown bọc ngoài) có dạng:\n"
                 + "{\"intent\":\"SQL_QUERY\"|\"GENERAL_CHAT\",\"sql\":string|null,\"reply\":string|null}\n"
                 + "Quy tắc:\n"
-                + "1. Nếu câu hỏi hỏi về số liệu/danh sách/thống kê trong DB, đặt intent=\"SQL_QUERY\", sql là 1 câu SELECT hoặc WITH...SELECT không dấu ';', dùng đúng tên bảng không tiền tố public., không comment.\n"
-                + "2. Nếu câu hỏi mang tính khái niệm/hướng dẫn sử dụng LivingDocs, đặt intent=\"GENERAL_CHAT\", sql=null, reply ngắn gọn bằng tiếng Việt.\n"
+                + "1. Nếu câu hỏi hỏi về số liệu/danh sách/thống kê trong DB (kể cả câu hỏi nối tiếp từ các lượt chat trước), đặt intent=\"SQL_QUERY\", sql là 1 câu SELECT hoặc WITH...SELECT không dấu ';', dùng đúng tên bảng không tiền tố public., không comment.\n"
+                + "2. Nếu câu hỏi mang tính khái niệm/hướng dẫn hoặc hỏi lại về nội dung hội thoại trước mà không cần truy vấn DB, đặt intent=\"GENERAL_CHAT\", sql=null, reply ngắn gọn bằng tiếng Việt.\n"
                 + "3. Tuyệt đối không sinh INSERT/UPDATE/DELETE/DROP/ALTER/TRUNCATE/COPY/pg_sleep hoặc truy cập bảng nhạy cảm.\n"
-                + "4. Khi câu hỏi hỏi về tên/email/vai trò/trạng thái người dùng hoặc thành viên, hãy truy vấn bảng v_member_directory.";
+                + "4. Khi câu hỏi hỏi về số lượng/tên/email/vai trò/trạng thái người dùng hoặc thành viên, hãy truy vấn bảng v_member_directory (KHÔNG tự thêm điều kiện lọc status='ACTIVE' trừ khi người dùng hỏi riêng người đang hoạt động).";
 
         StringBuilder userPrompt = new StringBuilder();
         userPrompt.append("### SANITIZED SCHEMA DDL (NO RAW ROWS):\n")
@@ -348,6 +395,8 @@ public class GeminiDirectClient {
                 .append("\n\n### ACTIVE CONTEXT:\n");
         if (workspaceId != null) {
             userPrompt.append("- workspace_id: ").append(workspaceId).append("\n");
+        } else {
+            userPrompt.append("- scope: ALL_WORKSPACES (Toàn hệ thống)\n");
         }
         if (repositoryId != null) {
             userPrompt.append("- repository_id: ").append(repositoryId).append("\n");
@@ -357,7 +406,7 @@ public class GeminiDirectClient {
         }
         userPrompt.append("\n### USER QUESTION:\n").append(question.trim());
 
-        Optional<String> rawOpt = callGemini(systemPrompt, userPrompt.toString(), 0.1, workspaceId);
+        Optional<String> rawOpt = callGemini(systemPrompt, history, userPrompt.toString(), 0.1, workspaceId);
         if (rawOpt.isEmpty() || !StringUtils.hasText(rawOpt.get())) {
             return Optional.empty();
         }
@@ -381,6 +430,36 @@ public class GeminiDirectClient {
             return Optional.of(new TextToSqlFallbackResult("SQL_QUERY", cleaned, null, "gemini", "gemini-direct"));
         }
         return Optional.of(new TextToSqlFallbackResult("GENERAL_CHAT", null, raw, "gemini", "gemini-direct"));
+    }
+
+    /**
+     * Kết hợp câu hỏi gốc, ngữ cảnh hội thoại và kết quả SQL thực tế để trả lời bằng ngôn ngữ tự nhiên hợp lý.
+     */
+    public Optional<String> formatSqlResultNaturally(
+            String question,
+            String executedSql,
+            String markdownTableResult,
+            List<Map<String, String>> history,
+            Long workspaceId,
+            boolean globalScope) {
+        if (!StringUtils.hasText(question) || !isAvailable(workspaceId)) {
+            return Optional.empty();
+        }
+        String systemPrompt = "Bạn là ZaZa AI — trợ lý dữ liệu thông minh của LivingDocs.\n"
+                + "Nhiệm vụ: Dựa vào CÂU HỎI của người dùng và KẾT QUẢ TRUY VẤN SQL thực tế từ cơ sở dữ liệu, hãy trả lời bằng tiếng Việt tự nhiên, rõ ràng, thân thiện và chính xác tuyệt đối theo số liệu đã truy vấn.\n"
+                + "Quy tắc:\n"
+                + "1. Tuyệt đối KHÔNG bịa thêm số liệu ngoài kết quả SQL được cung cấp.\n"
+                + "2. Nếu chỉ có 1 con số/giá trị (ví dụ đếm số lượng), hãy trả lời thành câu hoàn chỉnh tự nhiên nêu rõ phạm vi ("
+                + (globalScope ? "toàn hệ thống" : "trong doanh nghiệp hiện tại")
+                + ").\n"
+                + "3. Nếu có nhiều dòng dữ liệu (danh sách), hãy tóm tắt ngắn gọn ở đầu câu rồi giữ lại bảng Markdown gọn đẹp để người dùng dễ đọc.\n"
+                + "4. Không hiển thị câu lệnh SQL thô trong câu trả lời trừ khi người dùng hỏi.";
+
+        String userPrompt = "Câu hỏi của người dùng: " + question.trim() + "\n"
+                + "Phạm vi dữ liệu: " + (globalScope ? "Toàn hệ thống" : "Doanh nghiệp ID #" + workspaceId) + "\n"
+                + "Kết quả truy vấn SQL:\n" + markdownTableResult;
+
+        return callGemini(systemPrompt, history, userPrompt, 0.2, workspaceId);
     }
 
     private static String stripCodeFence(String text) {

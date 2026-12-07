@@ -98,8 +98,12 @@ public class AiChatController {
                 workspaceId = docWorkspaceId;
             }
         }
-        // Admin ở chế độ "Tất cả doanh nghiệp" (effectiveWorkspaceId == null) dùng doanh nghiệp gốc của Admin để Text-to-SQL luôn có phạm vi hợp lệ
-        if (workspaceId == null && actor.isAdmin()) {
+        // Nếu non-ADMIN chưa có workspaceId (hoặc ADMIN nhưng đã chọn enterprise qua scope), giữ nguyên xử lý;
+        // riêng ADMIN ở chế độ "Tất cả doanh nghiệp" (globalAdmin == true, không chọn repo/doc) giữ workspaceId = null
+        // để Text-to-SQL thống kê đúng toàn hệ thống (khớp trang Quản trị người dùng).
+        boolean isGlobalAdminScope = tenantAccessService != null && tenantAccessService.currentScope().globalAdmin()
+                && request.repositoryId() == null && request.docId() == null;
+        if (workspaceId == null && actor.isAdmin() && !isGlobalAdminScope) {
             workspaceId = actor.getWorkspaceId() != null ? actor.getWorkspaceId() : 1L;
         }
 
