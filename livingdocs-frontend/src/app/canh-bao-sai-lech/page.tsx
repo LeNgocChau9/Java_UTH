@@ -79,6 +79,7 @@ export interface DriftAlertItem {
     suggestedContent: string;
   };
   draftVersionId?: number;
+  hasDraftSuggestion?: boolean;
 }
 
 const INITIAL_ALERTS: DriftAlertItem[] = [];
@@ -280,6 +281,7 @@ function CanhBaoSaiLechContent() {
   const [statusFilter, setStatusFilter] = useState<"all" | "OPEN" | "RESOLVED" | "IGNORED">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
+  const [generatingDraftId, setGeneratingDraftId] = useState<number | null>(null);
   const [ignoringId, setIgnoringId] = useState<number | null>(null);
   const [copiedCodeSide, setCopiedCodeSide] = useState<"old" | "new" | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -723,9 +725,11 @@ function CanhBaoSaiLechContent() {
               outdatedContent: currentDocContent || "(Tài liệu hiện chưa có nội dung phiên bản trong cơ sở dữ liệu)",
               suggestedContent: draftDocContent
                 || (currentDocContent
-                  ? `${currentDocContent}\n\n---\n> **Cần cập nhật theo cảnh báo #${alertId}:** ${aiSuggestionText}`
+                  ? `${currentDocContent}\n\n---\n> **Chưa có bản đề xuất AI cho commit này** — Bấm "Sinh đề xuất AI từ Git Diff" để AI đọc code diff và viết lại nội dung cần bổ sung.`
                   : aiSuggestionText),
             },
+            draftVersionId: item.draftVersionId || undefined,
+            hasDraftSuggestion: Boolean(draftDocContent),
           };
         });
         setAlerts(mapped);
@@ -2335,8 +2339,78 @@ function CanhBaoSaiLechContent() {
                       </span>
                     </div>
 
-                    {/* 3 Nút thao tác nhanh ngay trên khung Diff: Chấp nhận đề xuất, Chỉnh sửa thêm, Loại bỏ phiên bản cập nhật */}
+                    {/* 3 Nút thao tác nhanh ngay trên khung Diff: Sinh đề xuất AI (nếu chưa có), Chấp nhận đề xuất, Chỉnh sửa thêm, Loại bỏ phiên bản cập nhật */}
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      {selectedAlert.documentId && !selectedAlert.hasDraftSuggestion && (
+                        <button
+                          type="button"
+                          disabled={generatingDraftId === selectedAlert.id}
+                          onClick={async () => {
+                            setGeneratingDraftId(selectedAlert.id);
+                            try {
+                              const res = await apiClient.post<{
+                                versionId?: number;
+                                updatedDoc?: string;
+                                summaryOfChanges?: string;
+                              }>(`/api/drift-alerts/${selectedAlert.id}/auto-draft`);
+                              const updatedDoc = res.data?.updatedDoc;
+                              const versionId = res.data?.versionId;
+                              if (updatedDoc) {
+                                setAlerts((prev) =>
+                                  prev.map((a) =>
+                                    a.id === selectedAlert.id
+                                      ? {
+                                          ...a,
+                                          draftVersionId: versionId ?? a.draftVersionId,
+                                          hasDraftSuggestion: true,
+                                          aiSuggestion: res.data?.summaryOfChanges || a.aiSuggestion,
+                                          docDiff: { ...a.docDiff, suggestedContent: updatedDoc },
+                                        }
+                                      : a
+                                  )
+                                );
+                              }
+                              setSuccessToast({
+                                show: true,
+                                title: "Đã sinh đề xuất AI!",
+                                message: "AI đã đọc Git Diff thực tế và cập nhật nội dung đề xuất trong khung so sánh.",
+                              });
+                              setTimeout(() => setSuccessToast((prev) => ({ ...prev, show: false })), 4000);
+                            } catch (err: any) {
+                              setSuccessToast({
+                                show: true,
+                                title: "Không thể sinh đề xuất AI",
+                                message: err?.response?.data?.message || "Vui lòng kiểm tra tài liệu liên kết hoặc thử lại.",
+                              });
+                              setTimeout(() => setSuccessToast((prev) => ({ ...prev, show: false })), 4000);
+                            } finally {
+                              setGeneratingDraftId(null);
+                            }
+                          }}
+                          className="ld-btn ld-btn-secondary ld-btn-sm"
+                          style={{
+                            gap: 6,
+                            fontSize: 12,
+                            padding: "6px 12px",
+                            fontWeight: 600,
+                            background: "#eef2ff",
+                            border: "1px solid #c7d2fe",
+                            color: "#4338ca",
+                          }}
+                        >
+                          {generatingDraftId === selectedAlert.id ? (
+                            <>
+                              <RefreshCw size={13} className="animate-spin" />
+                              Đang sinh đề xuất AI...
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles size={13} />
+                              Sinh đề xuất AI từ Git Diff
+                            </>
+                          )}
+                        </button>
+                      )}
                       {/* Nút 1: Chấp nhận đề xuất */}
                       {isAlertActionable(selectedAlert.status) && (
                         <button
@@ -2724,7 +2798,7 @@ function CanhBaoSaiLechContent() {
                         borderRight: "1px solid #e2e8f0",
                       }}
                     >
-                      <span>- Code gốc trước khi PR merge</span>
+                      <span>- Code cũ trước khi thay đổi</span>
                     </div>
                     <div
                       style={{
@@ -2734,7 +2808,7 @@ function CanhBaoSaiLechContent() {
                         color: "#166534",
                       }}
                     >
-                      <span>+ Code mới vừa merge (Gây trôi dạt)</span>
+                      <span>+ Code mới cập nhật (Gây trôi dạt)</span>
                     </div>
                   </div>
 

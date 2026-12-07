@@ -57,6 +57,18 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
     private GeminiDirectClient geminiDirectClient;
 
     @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.JpaDriftAlertRepository jpaDriftAlertRepository;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataRepositoryRepository repositoryRepository;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataGitHubConnectionRepository connectionRepository;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.application.port.GitHubClientPort gitHubClient;
+
+    @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.security.TenantAccessService tenantAccessService;
 
     @Autowired
@@ -112,7 +124,7 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cảnh báo drift chưa được liên kết với tài liệu nào (document_id is null)");
         }
 
-        String codeDiff = StringUtils.hasText(alert.getDetails()) ? alert.getDetails() : "No diff available";
+        String codeDiff = resolveEffectiveDiff(alert);
         String summaryReason = "dựa trên cảnh báo drift #" + alertId;
 
         AutoDraftOnDriftResponse response = generateAutoDraftForDocument(
@@ -276,7 +288,7 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
                     ? request.getChangeSummary()
                     : "Áp dụng đề xuất AI có tinh chỉnh thủ công cho cảnh báo drift #" + alertId;
         } else {
-            String codeDiff = StringUtils.hasText(alert.getDetails()) ? alert.getDetails() : "No diff available";
+            String codeDiff = resolveEffectiveDiff(alert);
             DocRewriteResponseDto aiResponse = callAiEngineRewrite(currentContent, codeDiff, document.getTitle(), alert.getSourceCommit());
             newContent = aiResponse != null && StringUtils.hasText(aiResponse.getUpdated_doc())
                     ? aiResponse.getUpdated_doc()
@@ -477,5 +489,60 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
                 .updated_doc(currentDoc + "\n\n<!-- [AI Draft Update on Drift] -->\n" + codeDiff)
                 .summary_of_changes("[Fallback] Cập nhật bản nháp tài liệu theo code diff.")
                 .build();
+    }
+
+    private String resolveEffectiveDiff(DocumentChangeAlertEntity alert) {
+        StringBuilder sb = new StringBuilder();
+        if (StringUtils.hasText(alert.getDetails())) {
+            sb.append(alert.getDetails()).append("\n");
+        }
+        // 1. Lấy diffSnippet thực tế đã lưu trong drift_alerts nếu có
+        if (jpaDriftAlertRepository != null && alert.getRepositoryId() != null) {
+            try {
+                var candidates = jpaDriftAlertRepository.findByRepoId(alert.getRepositoryId());
+                for (var da : candidates) {
+                    boolean matchDoc = alert.getDocumentId() != null && alert.getDocumentId().equals(da.getDocumentId());
+                    boolean matchDraft = alert.getDraftVersionId() != null && alert.getDraftVersionId().equals(da.getDraftVersionId());
+                    if ((matchDraft || matchDoc) && StringUtils.hasText(da.getDiffSnippet())) {
+                        sb.append("\n--- Git Diff thực tế ---\n").append(da.getDiffSnippet()).append("\n");
+                        return sb.toString();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        // 2. Nếu chưa có trong DB nhưng có sourceCommit, kéo trực tiếp patch của commit từ GitHub API
+        if (gitHubClient != null && repositoryRepository != null && StringUtils.hasText(alert.getSourceCommit())
+                && alert.getRepositoryId() != null) {
+            try {
+                var repoOpt = repositoryRepository.findById(alert.getRepositoryId());
+                if (repoOpt.isPresent()) {
+                    var repo = repoOpt.get();
+                    String token = null;
+                    if (connectionRepository != null && repo.getConnectionId() != null) {
+                        token = connectionRepository.findById(repo.getConnectionId())
+                                .map(c -> c.getAccessTokenEncrypted())
+                                .orElse(null);
+                    }
+                    String[] parts = repo.getRepoFullName() != null ? repo.getRepoFullName().split("/", 2) : new String[0];
+                    if (parts.length == 2 && StringUtils.hasText(token)) {
+                        var files = gitHubClient.getCommitFiles(token, parts[0].trim(), parts[1].trim(), alert.getSourceCommit());
+                        if (files != null && !files.isEmpty()) {
+                            sb.append("\n--- Git Patch của commit ").append(alert.getSourceCommit()).append(" ---\n");
+                            for (var f : files) {
+                                sb.append("File: ").append(f.filename()).append(" (").append(f.status()).append(")\n");
+                                if (StringUtils.hasText(f.patch())) {
+                                    sb.append(f.patch()).append("\n\n");
+                                }
+                                if (sb.length() > 10000) break;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("[AutoDraft] Không lấy được commit patch từ GitHub: {}", ex.getMessage());
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "No diff available";
     }
 }

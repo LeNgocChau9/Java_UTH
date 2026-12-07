@@ -55,6 +55,12 @@ public class AutoDocUpdateJobHandler implements JobHandler {
     private final GitHubClientPort gitHubClient;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocumentChangeAlertRepository alertRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.JpaDriftAlertRepository jpaDriftAlertRepository;
+
     @Override
     public String getJobType() {
         return GitHubWebhookServiceImpl.JOB_TYPE_AUTO_DOC_UPDATE;
@@ -119,8 +125,21 @@ public class AutoDocUpdateJobHandler implements JobHandler {
         }
 
         if (targetFiles.isEmpty()) {
-            log.info("[JobHandler - AUTO_DOC_UPDATE] Không có file mã nguồn nào bị thay đổi cần cập nhật.");
-            return;
+            // Khi sync_catchup hoặc push không kèm danh sách file, tự rút từ commitFiles nếu có
+            if (commitFiles != null) {
+                for (GitHubPrFileDto cf : commitFiles) {
+                    if (cf.filename() != null) {
+                        targetFiles.add(cf.filename());
+                        if (StringUtils.hasText(cf.patch())) {
+                            filePatches.put(cf.filename(), cf.patch());
+                        }
+                    }
+                }
+            }
+            if (targetFiles.isEmpty()) {
+                log.info("[JobHandler - AUTO_DOC_UPDATE] Không có file mã nguồn nào bị thay đổi cần cập nhật.");
+                return;
+            }
         }
 
         // 2. Chuẩn bị danh sách file diff để đối chiếu AST / Phân tích thay đổi
@@ -257,12 +276,20 @@ public class AutoDocUpdateJobHandler implements JobHandler {
 
             String summaryReason = "khi mã nguồn commit " + payload.getHeadCommitSha() + " thay đổi (" + payload.getCommitMessage() + ")";
 
-            autoDraftService.generateAutoDraftForDocument(
+            var draftResp = autoDraftService.generateAutoDraftForDocument(
                     docId,
                     diffBuilder.toString(),
                     payload.getHeadCommitSha(),
                     summaryReason,
                     null
+            );
+            linkDraftAndCodeDiffToCommitAlerts(
+                    payload.getRepositoryId(),
+                    docId,
+                    payload.getHeadCommitSha(),
+                    draftResp != null ? draftResp.getVersionId() : null,
+                    targetFiles,
+                    filePatches
             );
             updatedCount++;
         }
@@ -299,5 +326,52 @@ public class AutoDocUpdateJobHandler implements JobHandler {
             }
         }
         return System.getenv("GITHUB_TOKEN");
+    }
+
+    private void linkDraftAndCodeDiffToCommitAlerts(
+            Long repositoryId,
+            Long docId,
+            String commitSha,
+            Long draftVersionId,
+            List<String> targetFiles,
+            Map<String, String> filePatches) {
+        if (repositoryId == null) return;
+        try {
+            if (alertRepository != null && StringUtils.hasText(commitSha) && draftVersionId != null) {
+                var alerts = alertRepository.findByRepositoryId(repositoryId);
+                for (var a : alerts) {
+                    if (commitSha.equals(a.getSourceCommit()) && a.getDraftVersionId() == null) {
+                        if (a.getDocumentId() == null) {
+                            a.setDocumentId(docId);
+                        }
+                        a.setDraftVersionId(draftVersionId);
+                        alertRepository.save(a);
+                    }
+                }
+            }
+            if (jpaDriftAlertRepository != null && !filePatches.isEmpty()) {
+                String primaryFile = targetFiles != null && !targetFiles.isEmpty() ? targetFiles.get(0) : "src/main/java";
+                StringBuilder patchBuf = new StringBuilder();
+                for (Map.Entry<String, String> e : filePatches.entrySet()) {
+                    if (!patchBuf.isEmpty()) patchBuf.append("\n");
+                    patchBuf.append("// File: ").append(e.getKey()).append("\n").append(e.getValue());
+                    if (patchBuf.length() > 12000) break;
+                }
+                var ciAlert = com.example.livingdocs_backend.infrastructure.persistence.entity.DriftAlertEntity.builder()
+                        .repoId(repositoryId)
+                        .documentId(docId)
+                        .filePath(primaryFile)
+                        .severity("HIGH")
+                        .changeType("SEMANTIC")
+                        .diffSnippet(patchBuf.toString())
+                        .draftVersionId(draftVersionId)
+                        .status("OPEN")
+                        .createdAt(Instant.now())
+                        .build();
+                jpaDriftAlertRepository.save(ciAlert);
+            }
+        } catch (Exception ex) {
+            log.debug("[JobHandler - AUTO_DOC_UPDATE] Không thể gắn draft/diff vào alert: {}", ex.getMessage());
+        }
     }
 }

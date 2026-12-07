@@ -85,6 +85,12 @@ public class DriftAlertService {
     @Autowired(required = false)
     private SpringDataCodeEntityRepository codeEntityRepository;
 
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.application.port.GitHubClientPort gitHubClient;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataGitHubConnectionRepository connectionRepository;
+
     @Transactional(readOnly = true)
     public List<DocumentChangeAlertEntity> findAll(Long repositoryId, String status) {
         TenantAccessService.TenantScope scope = currentScope();
@@ -266,6 +272,16 @@ public class DriftAlertService {
                     && !matchedCi.getDiffSnippet().equals(a.getDetails())) {
                 diffSnippet = matchedCi.getDiffSnippet();
             }
+            if (diffSnippet == null && a.getSourceCommit() != null && !a.getSourceCommit().isBlank()
+                    && repo != null && gitHubClient != null) {
+                diffSnippet = fetchCommitPatchPreview(repo, a.getSourceCommit());
+                if (diffSnippet != null && (filePath == null || filePath.isBlank() || (doc != null && filePath.equals(doc.getTargetPath())))) {
+                    String firstChanged = extractFirstGroup(FILE_PATH_PATTERN, diffSnippet);
+                    if (firstChanged != null) {
+                        filePath = firstChanged;
+                    }
+                }
+            }
             if (diffSnippet == null) {
                 StringBuilder sigBuilder = new StringBuilder();
                 for (DocCodeLinkEntity link : docLinks) {
@@ -331,14 +347,52 @@ public class DriftAlertService {
             return null;
         }
         Integer targetPr = pr != null ? pr.getPrNumber() : (alert.getSourcePrId() != null ? alert.getSourcePrId().intValue() : null);
+        // Ưu tiên khớp chính xác theo draftVersionId nếu có
+        if (alert.getDraftVersionId() != null) {
+            for (DriftAlertEntity da : candidates) {
+                if (alert.getDraftVersionId().equals(da.getDraftVersionId())) {
+                    return da;
+                }
+            }
+        }
+        DriftAlertEntity fallbackMatch = null;
         for (DriftAlertEntity da : candidates) {
             boolean sameDoc = alert.getDocumentId() != null && Objects.equals(alert.getDocumentId(), da.getDocumentId());
             boolean samePr = targetPr != null && Objects.equals(targetPr, da.getPrNumber());
             if (sameDoc && (targetPr == null || samePr)) {
-                return da;
+                fallbackMatch = da;
             }
         }
-        return null;
+        return fallbackMatch;
+    }
+
+    private String fetchCommitPatchPreview(RepositoryEntity repo, String commitSha) {
+        try {
+            String[] parts = repo.getRepoFullName() != null ? repo.getRepoFullName().split("/", 2) : new String[0];
+            if (parts.length != 2) return null;
+            String token = null;
+            if (connectionRepository != null && repo.getConnectionId() != null) {
+                token = connectionRepository.findById(repo.getConnectionId())
+                        .map(c -> c.getAccessTokenEncrypted())
+                        .orElse(null);
+            }
+            if (token == null || token.isBlank()) return null;
+            var files = gitHubClient.getCommitFiles(token, parts[0].trim(), parts[1].trim(), commitSha);
+            if (files == null || files.isEmpty()) return null;
+            StringBuilder sb = new StringBuilder();
+            for (var f : files) {
+                if (!sb.isEmpty()) sb.append("\n");
+                sb.append("// File: ").append(f.filename()).append(" (").append(f.status()).append(")\n");
+                if (f.patch() != null && !f.patch().isBlank()) {
+                    sb.append(f.patch());
+                }
+                if (sb.length() > 6000) break;
+            }
+            return sb.isEmpty() ? null : sb.toString();
+        } catch (Exception ex) {
+            log.debug("[DriftAlertService] Không lấy được commit patch {}: {}", commitSha, ex.getMessage());
+            return null;
+        }
     }
 
     private static String extractFirstGroup(Pattern pattern, String text) {
