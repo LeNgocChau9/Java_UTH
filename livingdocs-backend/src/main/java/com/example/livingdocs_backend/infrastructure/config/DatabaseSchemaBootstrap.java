@@ -617,6 +617,22 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
               AND u.workspace_id IS NOT NULL
         """);
         execQuietly("UPDATE jobs SET workspace_id = 1 WHERE workspace_id IS NULL");
+
+        // 7. Enable Row-Level Security on all public tables (PostgreSQL/Supabase PostgREST protection)
+        execQuietly("""
+            DO $$
+            DECLARE
+                r RECORD;
+            BEGIN
+                FOR r IN
+                    SELECT tablename
+                    FROM pg_tables
+                    WHERE schemaname = 'public' AND rowsecurity = false
+                LOOP
+                    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', r.tablename);
+                END LOOP;
+            END $$;
+        """);
     }
 
     private void execQuietly(String sql) {
