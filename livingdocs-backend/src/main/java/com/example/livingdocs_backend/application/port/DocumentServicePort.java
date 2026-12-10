@@ -158,4 +158,10 @@ public interface DocumentServicePort {
      * Tái lập chỉ mục RAG (chunking & embeddings) cho toàn bộ tài liệu PUBLISHED và thực thể code của repo (R2).
      */
     int reindexRepository(Long repoId);
+
+    /**
+     * Liệt kê danh sách các khối tri thức (RAG chunks) có phân trang, hỗ trợ lọc theo repo, tài liệu và từ khóa.
+     */
+    com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse listKnowledgeChunks(
+            Long repoId, Long docId, String keyword, int page, int size);
 }

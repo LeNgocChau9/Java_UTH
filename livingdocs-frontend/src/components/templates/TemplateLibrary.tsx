@@ -273,11 +273,8 @@ export function TemplateLibrary() {
               Thư viện nội dung
             </div>
             <h1 className="font-display text-3xl tracking-tight text-[#17231c] sm:text-4xl">
-              Quản lý Mẫu tài liệu (Template Management)
+              Mẫu tài liệu
             </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-[#526158]">
-              Xem trước trực quan cách bố trí các đề mục, theo dõi lịch sử phiên bản và xuất bản mẫu vào thư viện dùng chung.
-            </p>
           </div>
           <button type="button" onClick={() => openDialog({ kind: "create" })} className={buttonClass}>
             <Plus aria-hidden size={18} />

@@ -2469,4 +2469,115 @@ public class DocumentServiceImpl implements DocumentServicePort {
         if (list == null || list.isEmpty()) return null;
         return "[" + list.stream().map(Object::toString).collect(Collectors.joining(",")) + "]";
     }
+
+    @Override
+    public com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse listKnowledgeChunks(
+            Long repoId, Long docId, String keyword, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(50, Math.max(1, size));
+
+        Long workspaceId = null;
+        if (tenantAccessService != null) {
+            if (repoId != null) {
+                tenantAccessService.requireRepositoryAccess(repoId);
+            }
+            if (docId != null) {
+                tenantAccessService.requireDocumentAccess(docId);
+            }
+            TenantAccessService.TenantScope scope = tenantAccessService.currentScope();
+            if (scope.unassigned()) {
+                return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
+                        Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+            }
+            workspaceId = tenantAccessService.resolveReadWorkspaceId(null);
+        }
+
+        if (jdbcTemplate == null) {
+            return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
+                    Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+        }
+
+        String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        String baseCte = """
+                WITH ranked AS (
+                    SELECT kc.chunk_id,
+                           kc.repository_id,
+                           r.repo_name,
+                           kc.document_id,
+                           COALESCE(d.title, kc.source_path) AS document_title,
+                           kc.source_path,
+                           kc.content,
+                           LENGTH(kc.content) AS char_count,
+                           kc.commit_hash,
+                           (kc.embedding IS NOT NULL) AS indexed,
+                           kc.created_at,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY kc.repository_id, COALESCE(kc.document_id, -1)
+                               ORDER BY kc.chunk_id ASC
+                           ) AS chunk_index
+                    FROM knowledge_chunks kc
+                    JOIN repositories r ON r.repository_id = kc.repository_id
+                    LEFT JOIN documents d ON d.doc_id = kc.document_id
+                    WHERE (CAST(? AS bigint) IS NULL OR r.workspace_id = CAST(? AS bigint))
+                      AND (CAST(? AS bigint) IS NULL OR kc.repository_id = CAST(? AS bigint))
+                      AND (CAST(? AS bigint) IS NULL OR kc.document_id = CAST(? AS bigint))
+                )
+                """;
+        String filterClause = """
+                WHERE (CAST(? AS text) IS NULL
+                       OR content ILIKE ('%' || CAST(? AS text) || '%')
+                       OR source_path ILIKE ('%' || CAST(? AS text) || '%')
+                       OR COALESCE(document_title, '') ILIKE ('%' || CAST(? AS text) || '%'))
+                """;
+
+        try {
+            Map<String, Object> counts = jdbcTemplate.queryForMap(
+                    baseCte + "SELECT COUNT(*) AS total_items, COUNT(*) FILTER (WHERE indexed) AS indexed_count FROM ranked " + filterClause,
+                    workspaceId, workspaceId, repoId, repoId, docId, docId, kw, kw, kw, kw);
+            long totalItems = ((Number) counts.getOrDefault("total_items", 0L)).longValue();
+            long indexedCount = ((Number) counts.getOrDefault("indexed_count", 0L)).longValue();
+            long totalPages = totalItems == 0 ? 0L : (long) Math.ceil((double) totalItems / safeSize);
+
+            if (totalItems == 0) {
+                return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
+                        Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+            }
+
+            List<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem> items =
+                    jdbcTemplate.query(
+                            baseCte + "SELECT chunk_id, repository_id, repo_name, document_id, document_title, source_path, content, char_count, chunk_index, commit_hash, indexed, created_at FROM ranked "
+                                    + filterClause + " ORDER BY document_id ASC NULLS LAST, chunk_id ASC LIMIT ? OFFSET ?",
+                            (rs, rowNum) -> {
+                                Long rawDocId = rs.getObject("document_id") != null ? rs.getLong("document_id") : null;
+                                java.time.OffsetDateTime createdAt = null;
+                                try {
+                                    createdAt = rs.getObject("created_at", java.time.OffsetDateTime.class);
+                                } catch (Exception ignored) {}
+                                return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem(
+                                        rs.getLong("chunk_id"),
+                                        rs.getLong("repository_id"),
+                                        rs.getString("repo_name"),
+                                        rawDocId,
+                                        rs.getString("document_title"),
+                                        rs.getString("source_path"),
+                                        rs.getString("content"),
+                                        rs.getInt("char_count"),
+                                        rs.getInt("chunk_index"),
+                                        rs.getString("commit_hash"),
+                                        rs.getBoolean("indexed"),
+                                        createdAt
+                                );
+                            },
+                            workspaceId, workspaceId, repoId, repoId, docId, docId,
+                            kw, kw, kw, kw,
+                            safeSize, safePage * safeSize);
+
+            return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
+                    items, totalItems, safePage, safeSize, totalPages, indexedCount);
+        } catch (Exception ex) {
+            log.warn("[KnowledgeChunks] Không thể truy vấn danh sách chunks: {}", ex.getMessage());
+            return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
+                    Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+        }
+    }
 }

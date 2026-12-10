@@ -19,17 +19,17 @@ import {
   Check,
   AlertCircle,
   Filter,
-  Cpu,
-  Zap,
   Quote,
   ShieldCheck,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { documentService } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
 import { aiChatService, type ChatMessage } from "@/services/aiChatService";
 import { MarkdownViewer } from "@/components/shared/MarkdownViewer";
-import type { DocumentItem, DocCollection } from "@/types/document";
+import type { DocumentItem, DocCollection, KnowledgeChunkItem } from "@/types/document";
 
 export default function CoSoTriThucPage() {
   // State quản lý danh sách & bộ lọc
@@ -41,12 +41,22 @@ export default function CoSoTriThucPage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedQuery, setDebouncedQuery] = useState<string>("");
 
-  // Tab: "search" (Tra cứu Tri thức Ngữ nghĩa) hoặc "chat" (Hỏi đáp AI Q&A)
-  const [activeTab, setActiveTab] = useState<"search" | "chat">("search");
+  // Tab: "search" (Tra cứu Tri thức Ngữ nghĩa), "chunks" (Các khối tri thức), hoặc "chat" (AI Q&A Hub)
+  const [activeTab, setActiveTab] = useState<"search" | "chunks" | "chat">("search");
 
   // State kết quả tìm kiếm
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loadingDocs, setLoadingDocs] = useState<boolean>(true);
+
+  // State danh sách RAG chunks
+  const [chunks, setChunks] = useState<KnowledgeChunkItem[]>([]);
+  const [chunksTotal, setChunksTotal] = useState<number>(0);
+  const [chunksIndexedTotal, setChunksIndexedTotal] = useState<number>(0);
+  const [chunksTotalPages, setChunksTotalPages] = useState<number>(0);
+  const [chunkPage, setChunkPage] = useState<number>(0);
+  const [chunkPageSize, setChunkPageSize] = useState<number>(10);
+  const [chunkDocIdFilter, setChunkDocIdFilter] = useState<number | null>(null);
+  const [loadingChunks, setLoadingChunks] = useState<boolean>(false);
 
   // State tái lập chỉ mục (Re-index Repo)
   const [reindexing, setReindexing] = useState<boolean>(false);
@@ -141,6 +151,40 @@ export default function CoSoTriThucPage() {
     fetchSearchResults();
   }, [selectedRepoId, selectedCollectionId, statusFilter, debouncedQuery]);
 
+  // 3b. Tải danh sách khối tri thức (RAG Chunks) thật từ bảng knowledge_chunks
+  const fetchKnowledgeChunks = async (opts?: { page?: number; size?: number; docId?: number | null }) => {
+    setLoadingChunks(true);
+    try {
+      const targetPage = opts?.page !== undefined ? opts.page : chunkPage;
+      const targetSize = opts?.size !== undefined ? opts.size : chunkPageSize;
+      const targetDocId = opts?.docId !== undefined ? opts.docId : chunkDocIdFilter;
+      const res = await documentService.getKnowledgeChunks({
+        repoId: selectedRepoId !== "all" ? Number(selectedRepoId) : undefined,
+        docId: targetDocId ?? undefined,
+        keyword: debouncedQuery || undefined,
+        page: targetPage,
+        size: targetSize,
+      });
+      setChunks(res.items || []);
+      setChunksTotal(res.totalItems || 0);
+      setChunksIndexedTotal(res.indexedCount || 0);
+      setChunksTotalPages(res.totalPages || 0);
+    } catch (err) {
+      console.error("Lỗi khi tải danh sách chunks:", err);
+      setChunks([]);
+      setChunksTotal(0);
+      setChunksIndexedTotal(0);
+      setChunksTotalPages(0);
+    } finally {
+      setLoadingChunks(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchKnowledgeChunks();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRepoId, chunkDocIdFilter, debouncedQuery, chunkPage, chunkPageSize]);
+
   // 4. Kích hoạt Re-index Vector cho Repo được chọn
   const handleReindex = async () => {
     const repoIdNum = selectedRepoId !== "all" ? Number(selectedRepoId) : (repositories[0]?.repositoryId || null);
@@ -163,6 +207,7 @@ export default function CoSoTriThucPage() {
         keyword: debouncedQuery || undefined,
       });
       setDocuments(refreshedDocs || []);
+      await fetchKnowledgeChunks({ page: 0 });
     } catch (err: any) {
       setReindexMessage({
         text: `Tái lập chỉ mục thất bại: ${err?.response?.data?.message || err.message || "Lỗi kết nối"}`,
@@ -323,9 +368,6 @@ export default function CoSoTriThucPage() {
                 <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: "var(--color-text-primary, #0f172a)" }}>
                   Context AI Repository
                 </h1>
-                <p style={{ fontSize: 13, color: "var(--color-text-secondary, #64748b)", margin: "2px 0 0 0" }}>
-                  Truy vấn ngữ nghĩa pgvector (Cosine Similarity) kết hợp PostgreSQL Full-Text Search và Trợ lý AI Hỏi đáp
-                </p>
               </div>
             </div>
           </div>
@@ -387,28 +429,18 @@ export default function CoSoTriThucPage() {
           </div>
 
           <div className="ld-card" style={{ padding: "12px 16px", display: "flex", alignItems: "center", gap: 12 }}>
-            <div style={{ width: 34, height: 34, borderRadius: 8, background: "#fdf4ff", color: "#c026d3", display: "grid", placeItems: "center" }}>
-              <Cpu size={18} />
+            <div style={{ width: 34, height: 34, borderRadius: 8, background: "#f5f3ff", color: "#7c3aed", display: "grid", placeItems: "center" }}>
+              <Layers size={18} />
             </div>
             <div>
-              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>CÔNG NGHỆ CHỈ MỤC</div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>pgvector (768 chiều · HNSW)</div>
-            </div>
-          </div>
-
-          <div className="ld-card" style={{ padding: "12px 16px", display: "flex", alignItems: "center", gap: 12 }}>
-            <div style={{ width: 34, height: 34, borderRadius: 8, background: "#fef3c7", color: "#d97706", display: "grid", placeItems: "center" }}>
-              <Zap size={18} />
-            </div>
-            <div>
-              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>TRUY VẤN KẾT HỢP</div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>Hybrid Search (Cosine + FTS)</div>
+              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>CHUNKS</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{chunksTotal} chunks</div>
             </div>
           </div>
         </div>
 
         {/* THANH ĐIỀU HƯỚNG TAB CHÍNH */}
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, borderBottom: "2px solid #e2e8f0" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, borderBottom: "2px solid #e2e8f0", flexWrap: "wrap" }}>
           <button
             type="button"
             onClick={() => setActiveTab("search")}
@@ -428,7 +460,7 @@ export default function CoSoTriThucPage() {
             }}
           >
             <Search size={15} />
-            <span>Tra cứu Tri thức Ngữ nghĩa (pgvector Search)</span>
+            <span>Tra cứu Tri thức Ngữ nghĩa</span>
             <span
               style={{
                 fontSize: 11,
@@ -439,6 +471,39 @@ export default function CoSoTriThucPage() {
               }}
             >
               {documents.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("chunks")}
+            style={{
+              padding: "8px 18px",
+              fontSize: 13,
+              fontWeight: 600,
+              background: "transparent",
+              border: "none",
+              borderBottom: activeTab === "chunks" ? "2px solid #059669" : "2px solid transparent",
+              color: activeTab === "chunks" ? "#059669" : "#64748b",
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              marginBottom: -2,
+            }}
+          >
+            <Layers size={15} />
+            <span>Các khối tri thức (Chunks)</span>
+            <span
+              style={{
+                fontSize: 11,
+                padding: "1px 6px",
+                borderRadius: 10,
+                background: activeTab === "chunks" ? "#ecfdf5" : "#f1f5f9",
+                color: activeTab === "chunks" ? "#059669" : "#64748b",
+              }}
+            >
+              {chunksTotal}
             </span>
           </button>
 
@@ -461,7 +526,7 @@ export default function CoSoTriThucPage() {
             }}
           >
             <Sparkles size={15} />
-            <span>AI Q&A Hub (Hỏi đáp Ngữ cảnh có Trích dẫn)</span>
+            <span>AI Q&A Hub</span>
           </button>
         </div>
 
@@ -716,7 +781,20 @@ export default function CoSoTriThucPage() {
                         </div>
 
                         {/* NÚT THAO TÁC NHANH */}
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setChunkDocIdFilter(doc.docId);
+                              setChunkPage(0);
+                              setActiveTab("chunks");
+                            }}
+                            className="ld-btn ld-btn-secondary"
+                            style={{ fontSize: 12, padding: "5px 12px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                          >
+                            <Layers size={13} />
+                            <span>Xem chunks</span>
+                          </button>
                           <Link
                             href={`/tai-lieu-cua-toi/editor?docId=${doc.docId}`}
                             className="ld-btn ld-btn-secondary"
@@ -766,8 +844,279 @@ export default function CoSoTriThucPage() {
               </div>
             )}
           </div>
+        ) : activeTab === "chunks" ? (
+          /* TAB 2: DANH SÁCH CÁC KHỐI TRI THỨC (RAG CHUNKS) */
+          <div>
+            <div
+              className="ld-card"
+              style={{
+                padding: "12px 16px",
+                marginBottom: 14,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 10,
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                  {chunksTotal} KHỐI
+                </span>
+                <span style={{ fontSize: 12, color: "#64748b" }}>
+                  ({chunksIndexedTotal} đã lập chỉ mục)
+                </span>
+                {chunkDocIdFilter !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChunkDocIdFilter(null);
+                      setChunkPage(0);
+                    }}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      padding: "3px 10px",
+                      borderRadius: 12,
+                      background: "#ecfdf5",
+                      color: "#059669",
+                      border: "1px solid #a7f3d0",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Đang lọc tài liệu #{chunkDocIdFilter} ×
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <select
+                  aria-label="Lọc theo tài liệu"
+                  value={chunkDocIdFilter !== null ? String(chunkDocIdFilter) : "all"}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setChunkDocIdFilter(v === "all" ? null : Number(v));
+                    setChunkPage(0);
+                  }}
+                  className="ld-select"
+                  style={{ fontSize: 12, padding: "5px 10px", borderRadius: 6, maxWidth: 260 }}
+                >
+                  <option value="all">Tất cả tài liệu ({documents.length})</option>
+                  {documents.map((d) => (
+                    <option key={d.docId} value={String(d.docId)}>
+                      {d.title}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Số khối mỗi trang"
+                  value={String(chunkPageSize)}
+                  onChange={(e) => {
+                    setChunkPageSize(Number(e.target.value));
+                    setChunkPage(0);
+                  }}
+                  className="ld-select"
+                  style={{ fontSize: 12, padding: "5px 10px", borderRadius: 6 }}
+                >
+                  <option value="10">10 / trang</option>
+                  <option value="25">25 / trang</option>
+                  <option value="50">50 / trang</option>
+                </select>
+              </div>
+            </div>
+
+            {loadingChunks ? (
+              <div style={{ textAlign: "center", padding: "48px 0", color: "#64748b" }}>
+                <RefreshCw size={24} className="animate-spin" style={{ margin: "0 auto 12px", color: "#059669" }} />
+                <p style={{ fontSize: 13 }}>Đang tải danh sách các khối tri thức...</p>
+              </div>
+            ) : chunks.length === 0 ? (
+              <div
+                className="ld-card"
+                style={{
+                  textAlign: "center",
+                  padding: "48px 24px",
+                  border: "1.5px dashed #cbd5e1",
+                  background: "#f8fafc",
+                }}
+              >
+                <Layers size={36} style={{ color: "#94a3b8", margin: "0 auto 12px" }} />
+                <h3 style={{ fontSize: 16, fontWeight: 600, color: "#334155", margin: "0 0 6px 0" }}>
+                  Chưa có khối tri thức (chunk) nào
+                </h3>
+                <p style={{ fontSize: 13, color: "#64748b", maxWidth: 460, margin: "0 auto 16px" }}>
+                  Nhấn &quot;Tái lập chỉ mục Vector (Re-index)&quot; để băm nhỏ tài liệu và thực thể code thành các chunk phục vụ RAG.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {chunks.map((chunk) => {
+                  const chunkLabel = `Khúc-${String(chunk.chunkIndex || 1).padStart(2, "0")}`;
+                  const copyKey = `chunk-${chunk.chunkId}`;
+                  return (
+                    <div
+                      key={chunk.chunkId}
+                      className="ld-card"
+                      style={{
+                        padding: "14px 18px",
+                        border: "1px solid #e2e8f0",
+                        background: "#ffffff",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          marginBottom: 8,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <span
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: "#0f172a",
+                              background: "#f1f5f9",
+                              padding: "2px 8px",
+                              borderRadius: 6,
+                              fontFamily: "monospace",
+                            }}
+                          >
+                            {chunkLabel}
+                          </span>
+                          <span style={{ fontSize: 12, color: "#64748b" }}>
+                            · {chunk.charCount} ký tự
+                          </span>
+                          {chunk.documentTitle && (
+                            <span style={{ fontSize: 12, fontWeight: 600, color: "#334155" }}>
+                              · {chunk.documentTitle}
+                            </span>
+                          )}
+                          <span style={{ fontSize: 11, color: "#64748b", fontFamily: "monospace" }}>
+                            ({chunk.sourcePath})
+                          </span>
+                          {chunk.commitHash && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                color: "#475569",
+                                background: "#f8fafc",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: 6,
+                                padding: "1px 6px",
+                                fontFamily: "monospace",
+                              }}
+                            >
+                              {chunk.commitHash.slice(0, 7)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 5,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: chunk.indexed ? "#059669" : "#b45309",
+                              background: chunk.indexed ? "#ecfdf5" : "#fffbeb",
+                              border: `1px solid ${chunk.indexed ? "#a7f3d0" : "#fde68a"}`,
+                              padding: "2px 8px",
+                              borderRadius: 12,
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: "50%",
+                                background: chunk.indexed ? "#10b981" : "#f59e0b",
+                              }}
+                            />
+                            {chunk.indexed ? "Đã kích hoạt" : "Chờ chỉ mục"}
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => handleCopyContent(chunk.content, copyKey)}
+                            className="ld-btn ld-btn-secondary"
+                            style={{ fontSize: 11, padding: "3px 8px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                            title="Sao chép nội dung chunk"
+                          >
+                            {copiedId === copyKey ? <Check size={12} /> : <Copy size={12} />}
+                            <span>{copiedId === copyKey ? "Đã chép" : "Chép"}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: 13,
+                          lineHeight: 1.6,
+                          color: "#1e293b",
+                          background: "#f8fafc",
+                          borderRadius: 8,
+                          padding: "10px 14px",
+                          border: "1px solid #f1f5f9",
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                        }}
+                      >
+                        {chunk.content}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {chunksTotalPages > 1 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "10px 4px",
+                    }}
+                  >
+                    <span style={{ fontSize: 12, color: "#64748b" }}>
+                      Trang {chunkPage + 1} / {chunksTotalPages}
+                    </span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <button
+                        type="button"
+                        disabled={chunkPage <= 0}
+                        onClick={() => setChunkPage((p) => Math.max(0, p - 1))}
+                        className="ld-btn ld-btn-secondary"
+                        style={{ fontSize: 12, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                      >
+                        <ChevronLeft size={14} />
+                        <span>Trước</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={chunkPage + 1 >= chunksTotalPages}
+                        onClick={() => setChunkPage((p) => p + 1)}
+                        className="ld-btn ld-btn-secondary"
+                        style={{ fontSize: 12, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                      >
+                        <span>Sau</span>
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
-          /* TAB 2: AI Q&A HUB TRỰC TIẾP */
+          /* TAB 3: AI Q&A HUB TRỰC TIẾP */
           <div
             className="ld-card"
             style={{

@@ -32,6 +32,7 @@ import type {
   RollbackResponse,
   UpdateDocumentPayload,
   ImportExternalDocPayload,
+  KnowledgeChunkPageResponse,
 } from "@/types/document";
 
 export const documentService = {
@@ -431,5 +432,18 @@ export const documentService = {
 
   async deleteCollection(id: number): Promise<void> {
     await apiClient.delete(`/api/collections/${id}`);
+  },
+
+  async getKnowledgeChunks(params?: {
+    repoId?: number;
+    docId?: number;
+    keyword?: string;
+    page?: number;
+    size?: number;
+  }): Promise<KnowledgeChunkPageResponse> {
+    const res = await apiClient.get<KnowledgeChunkPageResponse>("/api/documents/chunks", {
+      params,
+    });
+    return res.data;
   },
 };

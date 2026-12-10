@@ -190,3 +190,27 @@ export interface PaginatedResponse<T> {
   first: boolean;
   last: boolean;
 }
+
+export interface KnowledgeChunkItem {
+  chunkId: number;
+  repositoryId: number;
+  repoName?: string | null;
+  documentId?: number | null;
+  documentTitle?: string | null;
+  sourcePath: string;
+  content: string;
+  charCount: number;
+  chunkIndex: number;
+  commitHash?: string | null;
+  indexed: boolean;
+  createdAt?: string | null;
+}
+
+export interface KnowledgeChunkPageResponse {
+  items: KnowledgeChunkItem[];
+  totalItems: number;
+  page: number;
+  size: number;
+  totalPages: number;
+  indexedCount: number;
+}

@@ -633,12 +633,9 @@ export default function QualityDashboardPage() {
                   <BarChart3 className="w-5 h-5" />
                 </div>
                 <h1 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
-                  Dashboard Chất lượng & Sức khỏe Tài liệu
+                  Dashboard
                 </h1>
               </div>
-              <p className="text-xs md:text-sm text-slate-500 mt-1">
-                Đo lường tỷ lệ bao phủ, độ mới theo Git commit, phân tích khoảng trống và xuất báo cáo sức khỏe.
-              </p>
             </div>
 
             {/* Công cụ lọc kho & xuất báo cáo */}

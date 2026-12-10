@@ -276,6 +276,18 @@ public class DocumentController {
         return ResponseEntity.ok(documentServicePort.searchDocuments(repoId, collectionId, keyword, status, templateId));
     }
 
+    @GetMapping("/chunks")
+    @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
+    @Operation(summary = "Danh sách khối tri thức RAG (Chunks)", description = "Liệt kê các đoạn chunk trong knowledge_chunks kèm số ký tự, nguồn tài liệu và trạng thái lập chỉ mục.")
+    public ResponseEntity<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse> listKnowledgeChunks(
+            @RequestParam(required = false) Long repoId,
+            @RequestParam(required = false) Long docId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return ResponseEntity.ok(documentServicePort.listKnowledgeChunks(repoId, docId, keyword, page, size));
+    }
+
     @DeleteMapping("/{docId}")
     @PreAuthorize("hasAnyRole('DEVELOPER','MANAGER','TECH_LEAD','ADMIN')")
     @Operation(summary = "Xóa tài liệu", description = "Xóa tài liệu cùng toàn bộ lịch sử các phiên bản liên quan và ghi nhận audit log. Chặn xóa tài liệu đã PUBLISHED.")
