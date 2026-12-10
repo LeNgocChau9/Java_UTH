@@ -1218,7 +1218,7 @@ export default function LivingDocsYouMindLandingPage() {
                 value={askAiInput}
                 disabled={anonRemaining <= 0}
                 onChange={(e) => setAskAiInput(e.target.value)}
-                placeholder={anonRemaining > 0 ? `Hỏi về LivingDocs (còn ${anonRemaining}/3 lượt)...` : "Đã hết 3 lượt miễn phí — hãy đăng nhập để tiếp tục"}
+                placeholder={anonRemaining > 0 ? "" : "Chức năng hỏi đáp tạm dừng — hãy đăng nhập để tiếp tục"}
                 className="flex-1 rounded-full border-2 px-3.5 py-2 text-xs font-semibold disabled:opacity-60"
                 style={{
                   backgroundColor: "var(--ld-bg)",

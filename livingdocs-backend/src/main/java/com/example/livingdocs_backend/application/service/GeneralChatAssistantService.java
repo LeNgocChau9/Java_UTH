@@ -255,24 +255,28 @@ public class GeneralChatAssistantService {
         }
 
         if (geminiDirectClient != null && geminiDirectClient.isAvailable()) {
-            String strictContext = "QUY TẮC BẮT BUỘC (KHÁCH NGOÀI TRANG CHỦ):\n"
-                    + "1. Bạn CHỈ ĐƯỢC PHÉP trả lời dựa trên nội dung trong mục TRI THỨC CÔNG KHAI bên dưới do Quản trị viên cung cấp.\n"
-                    + "2. TUYỆT ĐỐI KHÔNG sử dụng kiến thức bên ngoài, KHÔNG bịa thêm, KHÔNG suy đoán về mã nguồn hoặc dữ liệu nội bộ.\n"
-                    + "3. Nếu câu hỏi không có thông tin trong TRI THỨC CÔNG KHAI, hãy trả lời lịch sự rằng bạn chỉ hỗ trợ giải đáp các thông tin giới thiệu đã được cấu hình và mời người dùng đăng nhập để sử dụng đầy đủ tính năng.\n\n"
-                    + "### TRI THỨC CÔNG KHAI:\n" + publicContext;
+            String landingSystemPrompt = "Bạn là Gehihi AI — trợ lý giới thiệu công khai trên trang chủ của LivingDocs.\n"
+                    + "Quy tắc bắt buộc:\n"
+                    + "1. CHỈ trả lời ngắn gọn, thân thiện bằng tiếng Việt thuần văn bản (KHÔNG dùng ký tự Markdown như ** hay ##) dựa trên TRI THỨC CÔNG KHAI bên dưới.\n"
+                    + "2. TUYỆT ĐỐI KHÔNG dùng kiến thức bên ngoài và KHÔNG suy diễn.\n"
+                    + "3. Nếu câu hỏi không liên quan đến LivingDocs hoặc không nằm trong TRI THỨC CÔNG KHAI, chỉ trả lời ngắn gọn đúng 1 câu: "
+                    + "\"Tôi chỉ trả lời những thông tin liên quan đến LivingDocs thôi ạ.\" — không giải thích dài dòng.";
 
-            Optional<String> reply = geminiDirectClient.answerChat(
-                    cleanMessage,
-                    strictContext,
+            String userPrompt = "### TRI THỨC CÔNG KHAI:\n" + publicContext + "\n\nCâu hỏi của khách: " + cleanMessage;
+
+            Optional<String> reply = geminiDirectClient.callGemini(
+                    landingSystemPrompt,
                     Collections.emptyList(),
+                    userPrompt,
+                    0.2,
                     null
             );
             if (reply.isPresent() && !reply.get().isBlank()) {
                 return Map.of(
                         "status", "success",
                         "provider", "gemini",
-                        "model", "Context AI Public",
-                        "reply", reply.get()
+                        "model", "Gehihi AI",
+                        "reply", reply.get().replace("**", "")
                 );
             }
         }
