@@ -186,7 +186,7 @@ export default function LivingDocsYouMindLandingPage() {
       id: "init-zaza",
       role: "assistant",
       content:
-        "Xin chào! Tôi là **ZAZA AI** của LivingDocs. Bạn có tối đa **3 lượt hỏi miễn phí** về thông tin công khai của hệ thống.",
+        "Xin chào! Tôi là Gehihi AI của LivingDocs, rất vui được hỗ trợ bạn!",
       timestamp: "Vừa xong",
     },
   ]);
@@ -258,7 +258,7 @@ export default function LivingDocsYouMindLandingPage() {
           id: "limit-notice-" + (Date.now() + 1),
           role: "assistant",
           content:
-            "Bạn đã hoàn tất 3 lượt hỏi miễn phí cùng Gehihi AI. Để tìm hiểu sâu hơn về chúng tôi, bạn vui lòng **đăng nhập vào hệ thống** hoặc liên hệ qua các kênh hỗ trợ chính thức khác của LivingDocs nhé! Chức năng hỏi đáp nhanh tạm khóa đối với phiên khách hiện tại.",
+            "Để tìm hiểu sâu hơn về chúng tôi, bạn vui lòng đăng nhập vào hệ thống hoặc liên hệ qua các kênh hỗ trợ chính thức khác của LivingDocs nhé! Chức năng hỏi đáp nhanh tạm dừng đối với phiên khách hiện tại.",
           provider: "policy",
           model: "Thông báo hệ thống",
           timestamp: nowTime,
