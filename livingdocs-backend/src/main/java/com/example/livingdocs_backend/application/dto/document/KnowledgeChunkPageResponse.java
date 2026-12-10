@@ -2,6 +2,7 @@ package com.example.livingdocs_backend.application.dto.document;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Paginated list of RAG knowledge chunks from {@code knowledge_chunks}.
@@ -12,7 +13,8 @@ public record KnowledgeChunkPageResponse(
         int page,
         int size,
         long totalPages,
-        long indexedCount
+        long indexedCount,
+        Map<Long, Long> repoChunkCounts
 ) {
     public record KnowledgeChunkItem(
             Long chunkId,

@@ -446,4 +446,14 @@ export const documentService = {
     });
     return res.data;
   },
+
+  async createKnowledgeChunk(payload: {
+    repositoryId: number;
+    documentId?: number | null;
+    sourcePath?: string;
+    content: string;
+  }) {
+    const res = await apiClient.post("/api/documents/chunks", payload);
+    return res.data;
+  },
 };

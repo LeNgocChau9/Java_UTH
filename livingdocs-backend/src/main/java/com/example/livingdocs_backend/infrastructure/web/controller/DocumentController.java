@@ -288,6 +288,19 @@ public class DocumentController {
         return ResponseEntity.ok(documentServicePort.listKnowledgeChunks(repoId, docId, keyword, page, size));
     }
 
+    @PostMapping("/chunks")
+    @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
+    @Operation(summary = "Thêm khối tri thức thủ công", description = "Cho phép người dùng thêm trực tiếp một khối tri thức tùy chỉnh vào kho lưu trữ để ZAZA AI sử dụng khi trả lời.")
+    public ResponseEntity<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem> createKnowledgeChunk(
+            @RequestBody Map<String, Object> body) {
+        Long repoId = body.get("repositoryId") instanceof Number n ? n.longValue() : null;
+        Long docId = body.get("documentId") instanceof Number n ? n.longValue() : null;
+        String sourcePath = body.get("sourcePath") != null ? String.valueOf(body.get("sourcePath")) : null;
+        String content = body.get("content") != null ? String.valueOf(body.get("content")) : null;
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(documentServicePort.createKnowledgeChunk(repoId, docId, sourcePath, content));
+    }
+
     @DeleteMapping("/{docId}")
     @PreAuthorize("hasAnyRole('DEVELOPER','MANAGER','TECH_LEAD','ADMIN')")
     @Operation(summary = "Xóa tài liệu", description = "Xóa tài liệu cùng toàn bộ lịch sử các phiên bản liên quan và ghi nhận audit log. Chặn xóa tài liệu đã PUBLISHED.")

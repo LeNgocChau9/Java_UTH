@@ -164,4 +164,10 @@ public interface DocumentServicePort {
      */
     com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse listKnowledgeChunks(
             Long repoId, Long docId, String keyword, int page, int size);
+
+    /**
+     * Thêm thủ công một khối tri thức (RAG chunk) và tạo vector embedding cho kho lưu trữ/tài liệu.
+     */
+    com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem createKnowledgeChunk(
+            Long repoId, Long docId, String sourcePath, String content);
 }

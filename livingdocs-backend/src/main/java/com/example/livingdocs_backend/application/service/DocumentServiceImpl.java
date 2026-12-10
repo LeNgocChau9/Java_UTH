@@ -2487,14 +2487,14 @@ public class DocumentServiceImpl implements DocumentServicePort {
             TenantAccessService.TenantScope scope = tenantAccessService.currentScope();
             if (scope.unassigned()) {
                 return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
-                        Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+                        Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L, Collections.emptyMap());
             }
             workspaceId = tenantAccessService.resolveReadWorkspaceId(null);
         }
 
         if (jdbcTemplate == null) {
             return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
-                    Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+                    Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L, Collections.emptyMap());
         }
 
         String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
@@ -2531,6 +2531,20 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 """;
 
         try {
+            Map<Long, Long> repoChunkCounts = new HashMap<>();
+            jdbcTemplate.query(
+                    """
+                    SELECT kc.repository_id, COUNT(*) AS cnt
+                    FROM knowledge_chunks kc
+                    JOIN repositories r ON r.repository_id = kc.repository_id
+                    WHERE (CAST(? AS bigint) IS NULL OR r.workspace_id = CAST(? AS bigint))
+                    GROUP BY kc.repository_id
+                    """,
+                    rs -> {
+                        repoChunkCounts.put(rs.getLong("repository_id"), rs.getLong("cnt"));
+                    },
+                    workspaceId, workspaceId);
+
             Map<String, Object> counts = jdbcTemplate.queryForMap(
                     baseCte + "SELECT COUNT(*) AS total_items, COUNT(*) FILTER (WHERE indexed) AS indexed_count FROM ranked " + filterClause,
                     workspaceId, workspaceId, repoId, repoId, docId, docId, kw, kw, kw, kw);
@@ -2540,7 +2554,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
 
             if (totalItems == 0) {
                 return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
-                        Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+                        Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L, repoChunkCounts);
             }
 
             List<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem> items =
@@ -2573,11 +2587,99 @@ public class DocumentServiceImpl implements DocumentServicePort {
                             safeSize, safePage * safeSize);
 
             return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
-                    items, totalItems, safePage, safeSize, totalPages, indexedCount);
+                    items, totalItems, safePage, safeSize, totalPages, indexedCount, repoChunkCounts);
         } catch (Exception ex) {
             log.warn("[KnowledgeChunks] Không thể truy vấn danh sách chunks: {}", ex.getMessage());
             return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse(
-                    Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L);
+                    Collections.emptyList(), 0L, safePage, safeSize, 0L, 0L, Collections.emptyMap());
         }
+    }
+
+    @Override
+    public com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem createKnowledgeChunk(
+            Long repoId, Long docId, String sourcePath, String content) {
+        if (!StringUtils.hasText(content)) {
+            throw new IllegalArgumentException("Nội dung khối tri thức không được để trống.");
+        }
+        String cleanContent = content.trim();
+        Long effectiveRepoId = repoId;
+
+        if (docId != null) {
+            if (tenantAccessService != null) {
+                tenantAccessService.requireDocumentAccess(docId);
+            }
+            if (effectiveRepoId == null && jdbcTemplate != null) {
+                effectiveRepoId = jdbcTemplate.queryForObject(
+                        "SELECT repo_id FROM documents WHERE doc_id = ?", Long.class, docId);
+            }
+        }
+        if (effectiveRepoId == null) {
+            throw new IllegalArgumentException("Vui lòng chọn kho lưu trữ cho khối tri thức.");
+        }
+        if (tenantAccessService != null) {
+            tenantAccessService.requireRepositoryAccess(effectiveRepoId);
+        }
+
+        String cleanSource = StringUtils.hasText(sourcePath) ? sourcePath.trim() : "manual-note";
+        if (!StringUtils.hasText(sourcePath) && docId != null && jdbcTemplate != null) {
+            try {
+                String docPath = jdbcTemplate.queryForObject(
+                        "SELECT COALESCE(NULLIF(target_path, ''), title) FROM documents WHERE doc_id = ?",
+                        String.class, docId);
+                if (StringUtils.hasText(docPath)) {
+                    cleanSource = docPath;
+                }
+            } catch (Exception ignored) {}
+        }
+
+        String vectorStr = null;
+        try {
+            Map<String, Object> embReq = new HashMap<>();
+            embReq.put("text", cleanContent);
+            if (aiRuntimeConfigService != null) {
+                aiRuntimeConfigService.applyRuntimeSettings(embReq);
+            }
+            Map<String, Object> embResp = getEffectiveRestClient().post()
+                    .uri("/v1/embeddings")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(embReq)
+                    .retrieve()
+                    .body(Map.class);
+            if (embResp != null && embResp.get("embedding") instanceof List<?> vList) {
+                vectorStr = formatVector(vList);
+            }
+        } catch (Exception ex) {
+            log.debug("[KnowledgeChunks] Không thể tạo vector cho manual chunk: {}", ex.getMessage());
+        }
+
+        Long newChunkId;
+        if (vectorStr != null) {
+            newChunkId = jdbcTemplate.queryForObject("""
+                INSERT INTO knowledge_chunks (repository_id, document_id, source_path, content, commit_hash, embedding, created_at)
+                VALUES (?, ?, ?, ?, 'manual', ?::vector, CURRENT_TIMESTAMP)
+                RETURNING chunk_id
+                """, Long.class, effectiveRepoId, docId, cleanSource, cleanContent, vectorStr);
+        } else {
+            newChunkId = jdbcTemplate.queryForObject("""
+                INSERT INTO knowledge_chunks (repository_id, document_id, source_path, content, commit_hash, embedding, created_at)
+                VALUES (?, ?, ?, ?, 'manual', NULL, CURRENT_TIMESTAMP)
+                RETURNING chunk_id
+                """, Long.class, effectiveRepoId, docId, cleanSource, cleanContent);
+        }
+
+        return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem(
+                newChunkId,
+                effectiveRepoId,
+                null,
+                docId,
+                null,
+                cleanSource,
+                cleanContent,
+                cleanContent.length(),
+                1,
+                "manual",
+                vectorStr != null,
+                java.time.OffsetDateTime.now()
+        );
     }
 }

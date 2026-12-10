@@ -213,4 +213,5 @@ export interface KnowledgeChunkPageResponse {
   size: number;
   totalPages: number;
   indexedCount: number;
+  repoChunkCounts?: Record<string, number>;
 }

@@ -24,6 +24,8 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  Plus,
+  X,
 } from "lucide-react";
 import { documentService } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
@@ -57,8 +59,16 @@ export default function CoSoTriThucPage() {
   const [chunkPageSize, setChunkPageSize] = useState<number>(10);
   const [chunkDocIdFilter, setChunkDocIdFilter] = useState<number | null>(null);
   const [loadingChunks, setLoadingChunks] = useState<boolean>(false);
+  const [repoChunkCounts, setRepoChunkCounts] = useState<Record<string, number>>({});
+  const [showAddChunkModal, setShowAddChunkModal] = useState<boolean>(false);
+  const [newChunkRepoId, setNewChunkRepoId] = useState<string>("");
+  const [newChunkDocId, setNewChunkDocId] = useState<string>("");
+  const [newChunkSource, setNewChunkSource] = useState<string>("");
+  const [newChunkContent, setNewChunkContent] = useState<string>("");
+  const [savingChunk, setSavingChunk] = useState<boolean>(false);
+  const [addChunkError, setAddChunkError] = useState<string | null>(null);
 
-  // State tái lập chỉ mục (Re-index Repo)
+  // State tái lập chỉ mục
   const [reindexing, setReindexing] = useState<boolean>(false);
   const [reindexMessage, setReindexMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
@@ -68,10 +78,7 @@ export default function CoSoTriThucPage() {
       id: "qa-init",
       role: "assistant",
       content:
-        "Xin chào! Đây là **AI Semantic Q&A Hub** của LivingDocs.\n\n" +
-        "Tôi có thể trả lời các câu hỏi kỹ thuật dựa trên **ngữ cảnh tri thức mã nguồn & tài liệu thật** " +
-        "được lưu trong PostgreSQL pgvector. Mọi câu trả lời đều được đính kèm link trích dẫn xác thực `[Nguồn: ...]`. " +
-        "Hãy chọn kho lưu trữ ở trên và nhập câu hỏi của bạn!",
+        "Xin chào! Tôi là ZAZA AI. Bạn hãy chọn kho lưu trữ và đặt câu hỏi, tôi sẽ trả lời dựa trên tài liệu và mã nguồn hiện có.",
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     },
   ]);
@@ -169,6 +176,9 @@ export default function CoSoTriThucPage() {
       setChunksTotal(res.totalItems || 0);
       setChunksIndexedTotal(res.indexedCount || 0);
       setChunksTotalPages(res.totalPages || 0);
+      if (res.repoChunkCounts) {
+        setRepoChunkCounts(res.repoChunkCounts);
+      }
     } catch (err) {
       console.error("Lỗi khi tải danh sách chunks:", err);
       setChunks([]);
@@ -236,7 +246,7 @@ export default function CoSoTriThucPage() {
     setQaLoading(true);
 
     try {
-      const repoIdNum = selectedRepoId !== "all" ? Number(selectedRepoId) : (repositories[0]?.repositoryId || undefined);
+      const repoIdNum = selectedRepoId !== "all" ? Number(selectedRepoId) : (sortedChatRepos[0]?.repositoryId || undefined);
       const res = await aiChatService.sendMessage(text, qaMessages, {
         repositoryId: repoIdNum,
       });
@@ -264,6 +274,48 @@ export default function CoSoTriThucPage() {
       setQaMessages((prev) => [...prev, errMsg]);
     } finally {
       setQaLoading(false);
+    }
+  };
+
+  const openAddChunkModal = () => {
+    const defaultRepo =
+      selectedRepoId !== "all"
+        ? selectedRepoId
+        : (sortedChatRepos[0] ? String(sortedChatRepos[0].repositoryId) : "");
+    setNewChunkRepoId(defaultRepo);
+    setNewChunkDocId(chunkDocIdFilter !== null ? String(chunkDocIdFilter) : "");
+    setNewChunkSource("");
+    setNewChunkContent("");
+    setAddChunkError(null);
+    setShowAddChunkModal(true);
+  };
+
+  const handleCreateChunk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newChunkRepoId) {
+      setAddChunkError("Vui lòng chọn kho lưu trữ.");
+      return;
+    }
+    if (!newChunkContent.trim()) {
+      setAddChunkError("Vui lòng nhập nội dung khối tri thức.");
+      return;
+    }
+    setSavingChunk(true);
+    setAddChunkError(null);
+    try {
+      await documentService.createKnowledgeChunk({
+        repositoryId: Number(newChunkRepoId),
+        documentId: newChunkDocId ? Number(newChunkDocId) : null,
+        sourcePath: newChunkSource.trim() || undefined,
+        content: newChunkContent.trim(),
+      });
+      setShowAddChunkModal(false);
+      setChunkPage(0);
+      await fetchKnowledgeChunks({ page: 0 });
+    } catch (err: any) {
+      setAddChunkError(err?.response?.data?.message || err?.message || "Không thể thêm khối tri thức.");
+    } finally {
+      setSavingChunk(false);
     }
   };
 
@@ -301,6 +353,12 @@ export default function CoSoTriThucPage() {
       badgeBg: "#f8fafc",
     };
   };
+
+  const sortedChatRepos = useMemo(() => {
+    return [...repositories].sort(
+      (a, b) => (repoChunkCounts[String(b.repositoryId)] || 0) - (repoChunkCounts[String(a.repositoryId)] || 0),
+    );
+  }, [repositories, repoChunkCounts]);
 
   const currentRepoName = useMemo(() => {
     if (selectedRepoId === "all") return "Toàn bộ kho lưu trữ";
@@ -389,10 +447,10 @@ export default function CoSoTriThucPage() {
                 background: "linear-gradient(135deg, #059669 0%, #047857 100%)",
                 boxShadow: "0 2px 6px rgba(5, 150, 105, 0.2)",
               }}
-              title="Quét lại toàn bộ tài liệu Markdown và phân tích vector 768 chiều vào bảng knowledge_chunks"
+              title="Quét lại toàn bộ tài liệu và cập nhật chỉ mục tìm kiếm"
             >
               <RefreshCw size={15} className={reindexing ? "animate-spin" : ""} />
-              <span>{reindexing ? "Đang tái lập chỉ mục..." : "Tái lập chỉ mục Vector (Re-index)"}</span>
+              <span>{reindexing ? "Đang tái lập chỉ mục..." : "Tái lập chỉ mục"}</span>
             </button>
           </div>
         </div>
@@ -433,8 +491,8 @@ export default function CoSoTriThucPage() {
               <Layers size={18} />
             </div>
             <div>
-              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>CHUNKS</div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{chunksTotal} chunks</div>
+              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>KHỐI TRI THỨC</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{chunksTotal} khối</div>
             </div>
           </div>
         </div>
@@ -493,7 +551,7 @@ export default function CoSoTriThucPage() {
             }}
           >
             <Layers size={15} />
-            <span>Các khối tri thức (Chunks)</span>
+            <span>Các khối tri thức</span>
             <span
               style={{
                 fontSize: 11,
@@ -530,7 +588,8 @@ export default function CoSoTriThucPage() {
           </button>
         </div>
 
-        {/* PHẦN LỌC DỮ LIỆU CHUNG (FILTERS BAR) */}
+        {/* PHẦN LỌC DỮ LIỆU CHUNG (ẨN Ở TAB HỎI ĐÁP VÌ ĐÃ CÓ CHỌN KHO TRONG KHUNG CHAT) */}
+        {activeTab !== "chat" && (
         <div
           className="ld-card"
           style={{
@@ -643,16 +702,17 @@ export default function CoSoTriThucPage() {
                 style={{ fontSize: 12, padding: "5px 10px", borderRadius: 6, minWidth: 140 }}
               >
                 <option value="all">Tất cả trạng thái</option>
-                <option value="PUBLISHED">Đã xuất bản (PUBLISHED)</option>
-                <option value="APPROVED">Đã phê duyệt (APPROVED)</option>
+                <option value="PUBLISHED">Đã xuất bản</option>
+                <option value="APPROVED">Đã phê duyệt</option>
                 <option value="UNDER_REVIEW_STAFF">Chờ Staff duyệt</option>
                 <option value="UNDER_REVIEW_MANAGER">Chờ Manager duyệt</option>
-                <option value="DRAFT">Bản nháp (DRAFT)</option>
-                <option value="REJECTED">Bị từ chối (REJECTED)</option>
+                <option value="DRAFT">Bản nháp</option>
+                <option value="REJECTED">Bị từ chối</option>
               </select>
             </div>
           </div>
         </div>
+        )}
 
         {/* NỘI DUNG THEO TAB */}
         {activeTab === "search" ? (
@@ -661,7 +721,7 @@ export default function CoSoTriThucPage() {
             {loadingDocs ? (
               <div style={{ textAlign: "center", padding: "48px 0", color: "#64748b" }}>
                 <RefreshCw size={24} className="animate-spin" style={{ margin: "0 auto 12px", color: "#059669" }} />
-                <p style={{ fontSize: 13 }}>Đang truy vấn Hybrid Search qua pgvector và Full-Text Search...</p>
+                <p style={{ fontSize: 13 }}>Đang tìm kiếm tài liệu...</p>
               </div>
             ) : documents.length === 0 ? (
               <div
@@ -822,7 +882,7 @@ export default function CoSoTriThucPage() {
                         >
                           <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600, color: "#047857", marginBottom: 4 }}>
                             <Quote size={12} />
-                            <span>ĐOẠN TRÍCH DẪN KHỚP (SNIPPET HIGHLIGHT):</span>
+                            <span>ĐOẠN TRÍCH DẪN KHỚP:</span>
                           </div>
                           <div dangerouslySetInnerHTML={{ __html: doc.snippet }} />
                         </div>
@@ -925,6 +985,23 @@ export default function CoSoTriThucPage() {
                   <option value="25">25 / trang</option>
                   <option value="50">50 / trang</option>
                 </select>
+
+                <button
+                  type="button"
+                  onClick={openAddChunkModal}
+                  className="ld-btn ld-btn-primary"
+                  style={{
+                    fontSize: 12,
+                    padding: "6px 12px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    background: "linear-gradient(135deg, #059669 0%, #047857 100%)",
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>Thêm khối tri thức</span>
+                </button>
               </div>
             </div>
 
@@ -945,10 +1022,10 @@ export default function CoSoTriThucPage() {
               >
                 <Layers size={36} style={{ color: "#94a3b8", margin: "0 auto 12px" }} />
                 <h3 style={{ fontSize: 16, fontWeight: 600, color: "#334155", margin: "0 0 6px 0" }}>
-                  Chưa có khối tri thức (chunk) nào
+                  Chưa có khối tri thức nào
                 </h3>
                 <p style={{ fontSize: 13, color: "#64748b", maxWidth: 460, margin: "0 auto 16px" }}>
-                  Nhấn &quot;Tái lập chỉ mục Vector (Re-index)&quot; để băm nhỏ tài liệu và thực thể code thành các chunk phục vụ RAG.
+                  Nhấn &quot;Tái lập chỉ mục&quot; để cập nhật dữ liệu cho kho lưu trữ.
                 </p>
               </div>
             ) : (
@@ -1146,15 +1223,46 @@ export default function CoSoTriThucPage() {
                   <img src="/images/zaza-ai-avatar.png" alt="ZAZA AI" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
                 </div>
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>ZAZA AI — Semantic Q&A Hub</div>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>ZAZA AI</div>
                   <div style={{ fontSize: 11, opacity: 0.9 }}>
-                    Phạm vi tra cứu: {currentRepoName} • Grounded RAG + Citations
+                    Kho lưu trữ: {currentRepoName}
                   </div>
                 </div>
               </div>
 
-              <div style={{ fontSize: 11, background: "rgba(255,255,255,0.2)", padding: "3px 8px", borderRadius: 12 }}>
-                PostgreSQL pgvector (768d)
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <FolderGit2 size={14} style={{ opacity: 0.9 }} />
+                <select
+                  aria-label="Chọn kho lưu trữ để hỏi đáp"
+                  value={selectedRepoId === "all" && sortedChatRepos[0] ? String(sortedChatRepos[0].repositoryId) : selectedRepoId}
+                  onChange={(e) => setSelectedRepoId(e.target.value)}
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    background: "rgba(255,255,255,0.18)",
+                    color: "#ffffff",
+                    border: "1px solid rgba(255,255,255,0.35)",
+                    borderRadius: 8,
+                    padding: "5px 10px",
+                    outline: "none",
+                    cursor: "pointer",
+                    maxWidth: 260,
+                  }}
+                >
+                  {sortedChatRepos.map((repo) => {
+                      const cnt = repoChunkCounts[String(repo.repositoryId)] ?? 0;
+                      const label = repo.repoFullName || repo.repoName;
+                      return (
+                        <option
+                          key={repo.repositoryId}
+                          value={String(repo.repositoryId)}
+                          style={{ color: "#0f172a", background: "#ffffff" }}
+                        >
+                          {label} ({cnt} khối)
+                        </option>
+                      );
+                    })}
+                </select>
               </div>
             </div>
 
@@ -1282,7 +1390,7 @@ export default function CoSoTriThucPage() {
                 <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
                   <RefreshCw size={14} className="animate-spin" style={{ color: "#059669" }} />
                   <span style={{ fontSize: 12, color: "#64748b" }}>
-                    ZAZA AI đang truy xuất top-K knowledge chunks & phân tích câu trả lời...
+                    ZAZA AI đang tìm kiếm và phân tích câu trả lời...
                   </span>
                 </div>
               )}
@@ -1328,6 +1436,162 @@ export default function CoSoTriThucPage() {
                   <span>Gửi</span>
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL THÊM KHỐI TRI THỨC THỦ CÔNG */}
+        {showAddChunkModal && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(15, 23, 42, 0.5)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 16,
+              zIndex: 60,
+            }}
+            onClick={() => !savingChunk && setShowAddChunkModal(false)}
+          >
+            <div
+              className="ld-card"
+              style={{
+                width: "100%",
+                maxWidth: 560,
+                background: "#ffffff",
+                padding: 20,
+                borderRadius: 12,
+                boxShadow: "0 20px 40px rgba(15, 23, 42, 0.2)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#0f172a" }}>
+                  Thêm khối tri thức mới
+                </h2>
+                <button
+                  type="button"
+                  disabled={savingChunk}
+                  onClick={() => setShowAddChunkModal(false)}
+                  style={{ border: "none", background: "transparent", cursor: "pointer", color: "#64748b" }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateChunk} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+                    Kho lưu trữ *
+                  </label>
+                  <select
+                    value={newChunkRepoId}
+                    onChange={(e) => setNewChunkRepoId(e.target.value)}
+                    className="ld-select"
+                    style={{ width: "100%", fontSize: 13, padding: "7px 10px", borderRadius: 8 }}
+                  >
+                    {repositories.map((repo) => (
+                      <option key={repo.repositoryId} value={String(repo.repositoryId)}>
+                        {repo.repoFullName || repo.repoName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+                    Tài liệu liên kết (tuỳ chọn)
+                  </label>
+                  <select
+                    value={newChunkDocId}
+                    onChange={(e) => setNewChunkDocId(e.target.value)}
+                    className="ld-select"
+                    style={{ width: "100%", fontSize: 13, padding: "7px 10px", borderRadius: 8 }}
+                  >
+                    <option value="">Chung cho kho lưu trữ</option>
+                    {documents
+                      .filter((d) => !newChunkRepoId || String(d.repoId) === newChunkRepoId)
+                      .map((d) => (
+                        <option key={d.docId} value={String(d.docId)}>
+                          {d.title}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+                    Tên nguồn / ghi chú ngắn (tuỳ chọn)
+                  </label>
+                  <input
+                    type="text"
+                    value={newChunkSource}
+                    onChange={(e) => setNewChunkSource(e.target.value)}
+                    placeholder="Ví dụ: quy-uoc-he-thong.md (mặc định: manual-note)"
+                    style={{
+                      width: "100%",
+                      fontSize: 13,
+                      padding: "7px 10px",
+                      borderRadius: 8,
+                      border: "1px solid #cbd5e1",
+                      outline: "none",
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+                    Nội dung khối tri thức *
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={newChunkContent}
+                    onChange={(e) => setNewChunkContent(e.target.value)}
+                    placeholder="Nhập kiến thức, quy tắc nghiệp vụ, hướng dẫn API hoặc bất kỳ thông tin nào bạn muốn ZAZA AI ghi nhớ và trích dẫn..."
+                    style={{
+                      width: "100%",
+                      fontSize: 13,
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      border: "1px solid #cbd5e1",
+                      outline: "none",
+                      resize: "vertical",
+                    }}
+                  />
+                </div>
+
+                {addChunkError && (
+                  <div style={{ fontSize: 12, color: "#dc2626", background: "#fef2f2", padding: "8px 10px", borderRadius: 6 }}>
+                    {addChunkError}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+                  <button
+                    type="button"
+                    disabled={savingChunk}
+                    onClick={() => setShowAddChunkModal(false)}
+                    className="ld-btn ld-btn-secondary"
+                    style={{ fontSize: 12, padding: "7px 14px" }}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingChunk}
+                    className="ld-btn ld-btn-primary"
+                    style={{
+                      fontSize: 12,
+                      padding: "7px 16px",
+                      background: "linear-gradient(135deg, #059669 0%, #047857 100%)",
+                    }}
+                  >
+                    {savingChunk ? "Đang lưu..." : "Lưu khối tri thức"}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}
