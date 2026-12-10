@@ -1,14 +1,18 @@
 package com.example.livingdocs_backend.application.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -42,6 +46,8 @@ public class SqlSchemaProvider {
             );""";
 
     private final Resource schemaResource;
+    @Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
     private volatile String cachedSanitizedDdl;
 
     public SqlSchemaProvider() {
@@ -98,11 +104,58 @@ public class SqlSchemaProvider {
     }
 
     private String loadAndSanitize() {
+        if (schemaResource != null && schemaResource.exists()) {
+            try {
+                String raw = schemaResource.getContentAsString(StandardCharsets.UTF_8);
+                return sanitizeRawSchema(raw);
+            } catch (IOException ignored) {
+                // Fall through to live DB introspection
+            }
+        }
+        String introspected = introspectFromDatabase();
+        if (!introspected.isBlank()) {
+            return introspected;
+        }
+        return SAFE_MEMBER_DIRECTORY_DDL;
+    }
+
+    private String introspectFromDatabase() {
+        if (jdbcTemplate == null) {
+            return "";
+        }
         try {
-            String raw = schemaResource.getContentAsString(StandardCharsets.UTF_8);
-            return sanitizeRawSchema(raw);
-        } catch (IOException ex) {
-            throw new IllegalStateException("Không thể đọc schema.sql cho Text-to-SQL", ex);
+            Map<String, List<String>> colsByTable = new LinkedHashMap<>();
+            jdbcTemplate.query(
+                    """
+                    SELECT table_name, column_name, data_type
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                    ORDER BY table_name, ordinal_position
+                    """,
+                    rs -> {
+                        String tbl = rs.getString("table_name");
+                        String col = rs.getString("column_name");
+                        String dtype = rs.getString("data_type");
+                        if (tbl == null || col == null) return;
+                        String normTbl = normalizeTableName(tbl);
+                        String normCol = col.toLowerCase(Locale.ROOT);
+                        if (!SqlSafetyValidator.ALLOWED_TABLES.contains(normTbl)) return;
+                        if (normCol.contains("password") || normCol.contains("token") || normCol.contains("secret")) return;
+                        colsByTable.computeIfAbsent(normTbl, k -> new ArrayList<>())
+                                .add("    " + normCol + " " + (dtype != null ? dtype : "text"));
+                    });
+            if (colsByTable.isEmpty()) {
+                return "";
+            }
+            List<String> ddls = new ArrayList<>();
+            for (Map.Entry<String, List<String>> entry : colsByTable.entrySet()) {
+                ddls.add("CREATE TABLE " + entry.getKey() + " (\n"
+                        + String.join(",\n", entry.getValue()) + "\n);");
+            }
+            ddls.add(SAFE_MEMBER_DIRECTORY_DDL);
+            return String.join("\n\n", ddls);
+        } catch (Exception ex) {
+            return "";
         }
     }
 

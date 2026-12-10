@@ -2706,11 +2706,8 @@ jobs:
                 <ShieldCheck size={18} style={{ color: "#0f766e" }} />
                 <div>
                   <h2 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
-                    Context AI Public (Tri thức mặc định cho ZaZa AI)
+                    Context AI Public
                   </h2>
-                  <p style={{ fontSize: 12.5, color: "#64748b", margin: "4px 0 0 0" }}>
-                    Chỉ Quản trị viên (ADMIN) mới có quyền cấu hình mục này. Khi các vai trò khác hỏi câu hỏi chung hoặc hỏi thông tin ngoài quyền truy cập dữ liệu, ZaZa AI sẽ dựa vào nội dung này để trả lời.
-                  </p>
                 </div>
               </div>
 

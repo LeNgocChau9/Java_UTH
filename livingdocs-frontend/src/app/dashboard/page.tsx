@@ -166,10 +166,7 @@ export default function DashboardPage() {
         </div>
 
         <section className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900">Xu hướng theo tuần</h2>
-          <p className="mt-1 mb-4 text-xs text-slate-500">
-            Số tài liệu tạo, tài liệu đã duyệt, cảnh báo sai lệch và tỷ lệ bao phủ AST tính từ PostgreSQL.
-          </p>
+          <h2 className="mb-4 text-sm font-bold text-slate-900">Xu hướng theo tuần</h2>
           <WeeklyTrendChart items={trend} />
         </section>
 
