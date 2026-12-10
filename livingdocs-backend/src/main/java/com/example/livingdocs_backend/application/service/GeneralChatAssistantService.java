@@ -230,6 +230,61 @@ public class GeneralChatAssistantService {
         );
     }
 
+    /**
+     * Trả lời riêng cho khách chưa đăng nhập ngoài Landing Page:
+     * CHỈ dựa trên nội dung Context AI Public do Admin cấu hình, không gọi DB/RAG nội bộ.
+     */
+    public Map<String, Object> answerLandingPageChat(String message) {
+        String cleanMessage = message != null ? message.trim() : "";
+        String publicContext = loadPublicContext();
+        if (publicContext.isBlank()) {
+            return Map.of(
+                    "status", "success",
+                    "provider", "policy",
+                    "model", "Context AI Public",
+                    "reply", "Hiện tại trợ lý công khai chưa được quản trị viên cấu hình nội dung giới thiệu. Vui lòng đăng nhập để sử dụng đầy đủ tính năng ZaZa AI."
+            );
+        }
+        if (cleanMessage.isBlank()) {
+            return Map.of(
+                    "status", "success",
+                    "provider", "policy",
+                    "model", "Context AI Public",
+                    "reply", "Vui lòng nhập câu hỏi của bạn."
+            );
+        }
+
+        if (geminiDirectClient != null && geminiDirectClient.isAvailable()) {
+            String strictContext = "QUY TẮC BẮT BUỘC (KHÁCH NGOÀI TRANG CHỦ):\n"
+                    + "1. Bạn CHỈ ĐƯỢC PHÉP trả lời dựa trên nội dung trong mục TRI THỨC CÔNG KHAI bên dưới do Quản trị viên cung cấp.\n"
+                    + "2. TUYỆT ĐỐI KHÔNG sử dụng kiến thức bên ngoài, KHÔNG bịa thêm, KHÔNG suy đoán về mã nguồn hoặc dữ liệu nội bộ.\n"
+                    + "3. Nếu câu hỏi không có thông tin trong TRI THỨC CÔNG KHAI, hãy trả lời lịch sự rằng bạn chỉ hỗ trợ giải đáp các thông tin giới thiệu đã được cấu hình và mời người dùng đăng nhập để sử dụng đầy đủ tính năng.\n\n"
+                    + "### TRI THỨC CÔNG KHAI:\n" + publicContext;
+
+            Optional<String> reply = geminiDirectClient.answerChat(
+                    cleanMessage,
+                    strictContext,
+                    Collections.emptyList(),
+                    null
+            );
+            if (reply.isPresent() && !reply.get().isBlank()) {
+                return Map.of(
+                        "status", "success",
+                        "provider", "gemini",
+                        "model", "Context AI Public",
+                        "reply", reply.get()
+                );
+            }
+        }
+
+        return Map.of(
+                "status", "success",
+                "provider", "policy",
+                "model", "Context AI Public",
+                "reply", publicContext
+        );
+    }
+
     private void enrichWithGroundingContextByRepo(Map<String, Object> payload,
                                                   Long repositoryId,
                                                   String message,

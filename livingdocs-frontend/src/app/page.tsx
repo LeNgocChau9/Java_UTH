@@ -180,16 +180,31 @@ export default function LivingDocsYouMindLandingPage() {
   const [isAskAiOpen, setIsAskAiOpen] = useState(false);
   const [askAiInput, setAskAiInput] = useState("");
   const [askAiLoading, setAskAiLoading] = useState(false);
+  const [anonRemaining, setAnonRemaining] = useState<number>(3);
   const [askAiMessages, setAskAiMessages] = useState<ChatMessage[]>([
     {
       id: "init-zaza",
       role: "assistant",
       content:
-        "Xin chào! Tôi là **ZAZA AI** của LivingDocs.\n\nTôi có thể giải đáp nhanh về:\n• Cây cú pháp AST Tree-sitter & Độ phủ tài liệu\n• Cơ chế phát hiện Drift & GitHub Checks Gate\n• Tìm kiếm ngữ nghĩa pgvector 768 chiều",
+        "Xin chào! Tôi là **ZAZA AI** của LivingDocs. Bạn có tối đa **3 lượt hỏi miễn phí** về thông tin công khai của hệ thống.",
       timestamp: "Vừa xong",
     },
   ]);
   const chatBottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("livingdocs_landing_ai_remaining");
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 3) {
+          setAnonRemaining(parsed);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     if (isAskAiOpen) {
@@ -200,7 +215,7 @@ export default function LivingDocsYouMindLandingPage() {
   const handleSendAskAi = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const q = askAiInput.trim();
-    if (!q || askAiLoading) return;
+    if (!q || askAiLoading || anonRemaining <= 0) return;
 
     const userMsg: ChatMessage = {
       id: "u-" + Date.now(),
@@ -217,8 +232,17 @@ export default function LivingDocsYouMindLandingPage() {
 
     try {
       const res = await aiChatService.sendMessage(q, askAiMessages);
-      setAskAiMessages((prev) => [
-        ...prev,
+      if (typeof res.remainingQuestions === "number") {
+        setAnonRemaining(res.remainingQuestions);
+        try {
+          window.localStorage.setItem("livingdocs_landing_ai_remaining", String(res.remainingQuestions));
+        } catch {}
+      }
+      const nowTime = new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const nextMsgs: ChatMessage[] = [
         {
           id: "b-" + Date.now(),
           role: "assistant",
@@ -226,20 +250,39 @@ export default function LivingDocsYouMindLandingPage() {
           provider: res.provider,
           model: res.model,
           citations: res.citations,
-          timestamp: new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
+          timestamp: nowTime,
         },
-      ]);
-    } catch {
+      ];
+      if (res.remainingQuestions === 0) {
+        nextMsgs.push({
+          id: "limit-notice-" + (Date.now() + 1),
+          role: "assistant",
+          content:
+            "Bạn đã hoàn tất 3 lượt hỏi miễn phí cùng Gehihi AI. Để tìm hiểu sâu hơn về chúng tôi, bạn vui lòng **đăng nhập vào hệ thống** hoặc liên hệ qua các kênh hỗ trợ chính thức khác của LivingDocs nhé! Chức năng hỏi đáp nhanh tạm khóa đối với phiên khách hiện tại.",
+          provider: "policy",
+          model: "Thông báo hệ thống",
+          timestamp: nowTime,
+        });
+      }
+      setAskAiMessages((prev) => [...prev, ...nextMsgs]);
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const serverMsg = err?.response?.data?.message || err?.response?.data?.reply;
+      if (status === 429) {
+        setAnonRemaining(0);
+        try {
+          window.localStorage.setItem("livingdocs_landing_ai_remaining", "0");
+        } catch {}
+      }
       setAskAiMessages((prev) => [
         ...prev,
         {
           id: "err-" + Date.now(),
           role: "assistant",
           content:
-            "LivingDocs tự động bóc tách AST, kiểm soát drift trên GitHub PR và đồng bộ tài liệu vào PostgreSQL pgvector. Bạn có thể đăng nhập để trải nghiệm đầy đủ!",
+            typeof serverMsg === "string" && serverMsg.trim()
+              ? serverMsg
+              : "Không thể xử lý câu hỏi lúc này. Bạn có thể đăng nhập để sử dụng đầy đủ tính năng ZaZa AI!",
           provider: "fallback",
           model: "Offline Helper",
           timestamp: new Date().toLocaleTimeString([], {
@@ -1173,9 +1216,10 @@ export default function LivingDocsYouMindLandingPage() {
               <input
                 type="text"
                 value={askAiInput}
+                disabled={anonRemaining <= 0}
                 onChange={(e) => setAskAiInput(e.target.value)}
-                placeholder="Hỏi về AST, Drift hoặc RAG..."
-                className="flex-1 rounded-full border-2 px-3.5 py-2 text-xs font-semibold"
+                placeholder={anonRemaining > 0 ? `Hỏi về LivingDocs (còn ${anonRemaining}/3 lượt)...` : "Đã hết 3 lượt miễn phí — hãy đăng nhập để tiếp tục"}
+                className="flex-1 rounded-full border-2 px-3.5 py-2 text-xs font-semibold disabled:opacity-60"
                 style={{
                   backgroundColor: "var(--ld-bg)",
                   borderColor: "var(--ld-border)",
@@ -1184,7 +1228,7 @@ export default function LivingDocsYouMindLandingPage() {
               />
               <button
                 type="submit"
-                disabled={!askAiInput.trim() || askAiLoading}
+                disabled={!askAiInput.trim() || askAiLoading || anonRemaining <= 0}
                 className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-[#211D16] bg-[#E8523B] text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-45"
               >
                 <Send size={13} />

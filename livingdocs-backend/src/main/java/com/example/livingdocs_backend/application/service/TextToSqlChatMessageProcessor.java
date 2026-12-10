@@ -106,7 +106,7 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
             String reason) {
         if (generalChatAssistantService == null) {
             return new ChatProcessResult(
-                    "Vai trò **" + userRole + "** không có quyền truy vấn thông tin hệ thống này. Vui lòng liên hệ **ADMIN** nếu cần hỗ trợ.",
+                    "Vai trò hiện tại không có quyền truy vấn thông tin hệ thống này. Vui lòng liên hệ quản trị viên nếu cần hỗ trợ.",
                     "ROLE_RESTRICTED",
                     null,
                     "policy",
@@ -120,9 +120,10 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
             payload.put("history", history);
         }
         payload.put("role_restriction_note",
-                "Người dùng đang có vai trò " + userRole + " và KHÔNG có quyền truy vấn dữ liệu thống kê hệ thống/nhân sự/nhóm (" + reason + "). "
-                        + "Chỉ trả lời dựa trên TRI THỨC MẶC ĐỊNH (Context AI Public do Admin cấu hình) nếu có thông tin phù hợp; "
-                        + "nếu không có trong Context AI Public, hãy từ chối lịch sự rằng vai trò " + userRole + " không có quyền xem dữ liệu này.");
+                "Người dùng đang có vai trò " + userRole + " và KHÔNG có quyền truy vấn dữ liệu thống kê hệ thống, nhân sự hoặc nhóm. "
+                        + "Chỉ trả lời dựa trên tri thức mặc định được cấu hình sẵn nếu có thông tin phù hợp; "
+                        + "nếu không có, hãy từ chối lịch sự rằng vai trò hiện tại không có quyền xem thông tin này. "
+                        + "TUYỆT ĐỐI KHÔNG tiết lộ tên bảng, tên view, tên cột, câu lệnh SQL hay tên chức năng cấu hình nội bộ trong câu trả lời.");
 
         Map<String, Object> resp = generalChatAssistantService.answerGeneralChat(
                 payload, message, task.workspaceId(), task.repositoryId(), task.docId(), false, true);

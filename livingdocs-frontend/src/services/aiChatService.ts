@@ -19,9 +19,10 @@ export interface ChatMessage {
 export interface ChatResponseDto {
   status: string;
   reply: string;
-  provider: "gemini" | "ollama" | "fallback";
+  provider: "gemini" | "ollama" | "fallback" | string;
   model: string;
   citations?: string[];
+  remainingQuestions?: number;
 }
 
 export interface ChatContextDto {

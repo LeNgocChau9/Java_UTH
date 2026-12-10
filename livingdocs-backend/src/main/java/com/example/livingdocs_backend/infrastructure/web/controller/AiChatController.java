@@ -8,8 +8,11 @@ import com.example.livingdocs_backend.application.service.ChatQueueService;
 import com.example.livingdocs_backend.application.service.GeneralChatAssistantService;
 import com.example.livingdocs_backend.domain.exception.AuthenticationException;
 import com.example.livingdocs_backend.infrastructure.ai.GeminiDirectClient;
+import com.example.livingdocs_backend.infrastructure.security.PublicChatGuardService;
 import com.example.livingdocs_backend.infrastructure.security.TenantAccessService;
 import com.example.livingdocs_backend.infrastructure.security.UserPrincipal;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -47,6 +50,9 @@ public class AiChatController {
 
     @Autowired(required = false)
     private TenantAccessService tenantAccessService;
+
+    @Autowired(required = false)
+    private PublicChatGuardService publicChatGuardService;
 
     @Autowired(required = false)
     private ChatQueueService chatQueueService;
@@ -149,7 +155,10 @@ public class AiChatController {
     }
 
     @PostMapping("/chat")
-    public ResponseEntity<Map<String, Object>> chatWithAi(@RequestBody Map<String, Object> requestPayload) {
+    public ResponseEntity<Map<String, Object>> chatWithAi(
+            @RequestBody Map<String, Object> requestPayload,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         log.info("[AiChatController] Nhận tin nhắn chat từ người dùng");
         Map<String, Object> payload = requestPayload != null ? new HashMap<>(requestPayload) : new HashMap<>();
 
@@ -179,21 +188,40 @@ public class AiChatController {
             }
         }
 
+        GeneralChatAssistantService assistant = generalChatAssistantService != null
+                ? generalChatAssistantService
+                : new GeneralChatAssistantService(restClient, jdbcTemplate, aiRuntimeConfigService, geminiDirectClient);
+
+        // Khách ngoài Landing Page (chưa đăng nhập): chặn theo IP/Proxy/Cookie tối đa 3 câu & chỉ trả lời theo Context AI Public
+        if (!isAuthenticated) {
+            if (publicChatGuardService != null) {
+                PublicChatGuardService.GuardResult guard = publicChatGuardService.checkAndConsume(httpRequest, httpResponse);
+                if (!guard.allowed()) {
+                    return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of(
+                            "status", "rate_limited",
+                            "remainingQuestions", 0,
+                            "message", guard.blockMessage(),
+                            "reply", guard.blockMessage()
+                    ));
+                }
+                Map<String, Object> res = new HashMap<>(assistant.answerLandingPageChat(message));
+                res.put("remainingQuestions", guard.remaining());
+                return ResponseEntity.ok(res);
+            }
+            return ResponseEntity.ok(assistant.answerLandingPageChat(message));
+        }
+
         Long scopedWorkspaceId = null;
         boolean allowRagQuery = false;
         if (repositoryId != null || docId != null) {
             allowRagQuery = true;
-        } else if (isAuthenticated && tenantAccessService != null) {
+        } else if (tenantAccessService != null) {
             TenantAccessService.TenantScope scope = tenantAccessService.currentScope();
             if (scope.hasTenantFilter()) {
                 scopedWorkspaceId = scope.workspaceId();
                 allowRagQuery = true;
             }
         }
-
-        GeneralChatAssistantService assistant = generalChatAssistantService != null
-                ? generalChatAssistantService
-                : new GeneralChatAssistantService(restClient, jdbcTemplate, aiRuntimeConfigService, geminiDirectClient);
 
         return ResponseEntity.ok(assistant.answerGeneralChat(
                 payload,
