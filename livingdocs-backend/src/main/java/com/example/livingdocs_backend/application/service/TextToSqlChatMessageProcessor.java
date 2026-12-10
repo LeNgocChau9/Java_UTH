@@ -39,6 +39,9 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
     @Autowired(required = false)
     private GeminiDirectClient geminiDirectClient;
 
+    @Autowired(required = false)
+    private GeneralChatAssistantService generalChatAssistantService;
+
     @Override
     public ChatProcessResult process(QueuedChatTask task) {
         if (task == null || task.message() == null || task.message().trim().isEmpty()) {
@@ -61,8 +64,17 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
             return defaultChatMessageProcessor.process(task);
         }
 
-        SqlSafetyValidator.ValidatedSql validated = sqlSafetyValidator.validate(decision.sql());
-        boolean globalAdminScope = task.workspaceId() == null && isActiveGlobalAdmin(task.userId());
+        String userRole = resolveActiveRole(task.userId());
+        SqlSafetyValidator.ValidatedSql validated;
+        try {
+            validated = sqlSafetyValidator.validateForRole(decision.sql(), userRole);
+        } catch (SecurityException ex) {
+            log.info("[TextToSqlChatMessageProcessor] Chặn truy vấn SQL ngoài quyền role={} userId={}: {}",
+                    userRole, task.userId(), ex.getMessage());
+            return answerRestrictedQuestionWithPublicContext(task, trimmed, history, userRole, ex.getMessage());
+        }
+
+        boolean globalAdminScope = task.workspaceId() == null && "ADMIN".equals(userRole);
         List<Map<String, Object>> rows = globalAdminScope
                 ? safeSqlExecutorService.executeReadOnlyGlobal(validated, task.userId(), task.repositoryId())
                 : safeSqlExecutorService.executeReadOnly(validated, task.userId(), task.workspaceId(), task.repositoryId());
@@ -86,27 +98,65 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
         );
     }
 
-    private boolean isActiveGlobalAdmin(Long userId) {
+    private ChatProcessResult answerRestrictedQuestionWithPublicContext(
+            QueuedChatTask task,
+            String message,
+            List<Map<String, String>> history,
+            String userRole,
+            String reason) {
+        if (generalChatAssistantService == null) {
+            return new ChatProcessResult(
+                    "Vai trò **" + userRole + "** không có quyền truy vấn thông tin hệ thống này. Vui lòng liên hệ **ADMIN** nếu cần hỗ trợ.",
+                    "ROLE_RESTRICTED",
+                    null,
+                    "policy",
+                    "Role Guard",
+                    true
+            );
+        }
+        Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("message", message);
+        if (!history.isEmpty()) {
+            payload.put("history", history);
+        }
+        payload.put("role_restriction_note",
+                "Người dùng đang có vai trò " + userRole + " và KHÔNG có quyền truy vấn dữ liệu thống kê hệ thống/nhân sự/nhóm (" + reason + "). "
+                        + "Chỉ trả lời dựa trên TRI THỨC MẶC ĐỊNH (Context AI Public do Admin cấu hình) nếu có thông tin phù hợp; "
+                        + "nếu không có trong Context AI Public, hãy từ chối lịch sự rằng vai trò " + userRole + " không có quyền xem dữ liệu này.");
+
+        Map<String, Object> resp = generalChatAssistantService.answerGeneralChat(
+                payload, message, task.workspaceId(), task.repositoryId(), task.docId(), false, true);
+        String reply = resp != null && resp.get("reply") != null
+                ? String.valueOf(resp.get("reply"))
+                : "Vai trò **" + userRole + "** không có quyền truy vấn thông tin hệ thống này.";
+        String provider = resp != null && resp.get("provider") != null ? String.valueOf(resp.get("provider")) : "policy";
+        String model = resp != null && resp.get("model") != null ? String.valueOf(resp.get("model")) : "Role Guard";
+        return new ChatProcessResult(reply, "GENERAL", null, provider, model, true);
+    }
+
+    private String resolveActiveRole(Long userId) {
         if (jdbcTemplate == null || userId == null) {
-            return false;
+            return "DEVELOPER";
         }
         try {
-            Integer count = jdbcTemplate.queryForObject(
+            String role = jdbcTemplate.queryForObject(
                     """
-                        SELECT COUNT(*)
+                        SELECT UPPER(COALESCE(r.role_name, 'DEVELOPER'))
                         FROM public.users u
                         LEFT JOIN public.roles r ON r.role_id = u.role_id
                         WHERE u.user_id = ?
                           AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
-                          AND UPPER(COALESCE(r.role_name, '')) IN ('ADMIN', 'ROLE_ADMIN')
                     """,
-                    Integer.class,
+                    String.class,
                     userId
             );
-            return count != null && count > 0;
+            if (role == null || role.isBlank()) {
+                return "DEVELOPER";
+            }
+            return role.startsWith("ROLE_") ? role.substring(5) : role;
         } catch (Exception ex) {
-            log.debug("[TextToSqlChatMessageProcessor] Không thể xác minh ADMIN global scope cho user #{}: {}", userId, ex.getMessage());
-            return false;
+            log.debug("[TextToSqlChatMessageProcessor] Không thể xác định role cho user #{}: {}", userId, ex.getMessage());
+            return "DEVELOPER";
         }
     }
 }

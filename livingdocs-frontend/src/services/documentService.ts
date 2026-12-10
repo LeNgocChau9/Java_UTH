@@ -456,4 +456,16 @@ export const documentService = {
     const res = await apiClient.post("/api/documents/chunks", payload);
     return res.data;
   },
+
+  async updateKnowledgeChunk(
+    chunkId: number,
+    payload: { sourcePath?: string; content: string },
+  ) {
+    const res = await apiClient.put(`/api/documents/chunks/${chunkId}`, payload);
+    return res.data;
+  },
+
+  async deleteKnowledgeChunk(chunkId: number): Promise<void> {
+    await apiClient.delete(`/api/documents/chunks/${chunkId}`);
+  },
 };

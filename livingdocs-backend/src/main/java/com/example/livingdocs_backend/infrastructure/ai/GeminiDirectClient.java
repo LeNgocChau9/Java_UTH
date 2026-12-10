@@ -462,6 +462,79 @@ public class GeminiDirectClient {
         return callGemini(systemPrompt, history, userPrompt, 0.2, workspaceId);
     }
 
+    /**
+     * Tạo vector embedding 768 chiều (L2 normalized) trực tiếp qua Google Gemini API
+     * khi AI Engine nội bộ không khả dụng.
+     */
+    public Optional<List<Double>> embedText(String text, Long workspaceId) {
+        if (!StringUtils.hasText(text)) {
+            return Optional.empty();
+        }
+        List<String> availableKeys = getAllAvailableKeys(workspaceId);
+        if (availableKeys.isEmpty()) {
+            return Optional.empty();
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() > 8000) {
+            trimmed = trimmed.substring(0, 8000);
+        }
+
+        List<String> embedModels = List.of("gemini-embedding-001", "text-embedding-004");
+        int maxKeyAttempts = Math.min(availableKeys.size(), 3);
+        for (int keyAttempt = 0; keyAttempt < maxKeyAttempts; keyAttempt++) {
+            String apiKey = getEffectiveApiKey(workspaceId);
+            if (!StringUtils.hasText(apiKey)) {
+                break;
+            }
+            for (String model : embedModels) {
+                String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":embedContent?key=" + apiKey;
+                try {
+                    Map<String, Object> bodyMap = new HashMap<>();
+                    bodyMap.put("content", Map.of("parts", List.of(Map.of("text", trimmed))));
+                    bodyMap.put("outputDimensionality", 768);
+                    String bodyJson = objectMapper.writeValueAsString(bodyMap);
+
+                    HttpRequest req = HttpRequest.newBuilder()
+                            .uri(URI.create(url))
+                            .timeout(Duration.ofSeconds(15))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(bodyJson))
+                            .build();
+
+                    HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                    if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                        JsonNode valuesNode = objectMapper.readTree(resp.body()).path("embedding").path("values");
+                        if (valuesNode.isArray() && !valuesNode.isEmpty()) {
+                            List<Double> raw = new ArrayList<>(768);
+                            for (JsonNode n : valuesNode) {
+                                if (raw.size() >= 768) break;
+                                raw.add(n.asDouble());
+                            }
+                            while (raw.size() < 768) {
+                                raw.add(0.0);
+                            }
+                            double norm = 0.0;
+                            for (double v : raw) norm += v * v;
+                            norm = Math.sqrt(norm);
+                            if (norm > 0.0) {
+                                for (int i = 0; i < raw.size(); i++) {
+                                    raw.set(i, raw.get(i) / norm);
+                                }
+                            }
+                            return Optional.of(raw);
+                        }
+                    } else if (resp.statusCode() == 429 || resp.statusCode() == 401 || resp.statusCode() == 403) {
+                        rotateKey();
+                        break;
+                    }
+                } catch (Exception ex) {
+                    log.debug("[GeminiDirectClient] Embed {} thất bại: {}", model, ex.getMessage());
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
     private static String stripCodeFence(String text) {
         String trimmed = text.trim();
         if (trimmed.startsWith("```")) {

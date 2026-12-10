@@ -93,6 +93,9 @@ public class DocumentServiceImpl implements DocumentServicePort {
     private RestClient restClient;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.ai.GeminiDirectClient geminiDirectClient;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -2291,23 +2294,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                         + (StringUtils.hasText(params) ? "\nTham số: " + params : "");
                 if (entityContent.isBlank()) continue;
 
-                String vectorStr = null;
-                try {
-                    Map<String, Object> embReq = new HashMap<>();
-                    embReq.put("text", entityContent);
-                    if (aiRuntimeConfigService != null) {
-                        aiRuntimeConfigService.applyRuntimeSettings(embReq);
-                    }
-                    Map<String, Object> embResp = getEffectiveRestClient().post()
-                            .uri("/v1/embeddings")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .body(embReq)
-                            .retrieve()
-                            .body(Map.class);
-                    if (embResp != null && embResp.get("embedding") instanceof List<?> vList) {
-                        vectorStr = formatVector(vList);
-                    }
-                } catch (Exception ignored) {}
+                String vectorStr = generateEmbeddingVector(entityContent);
 
                 try {
                     if (vectorStr != null) {
@@ -2408,25 +2395,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 String text = (String) chunk.get("content");
                 if (!StringUtils.hasText(text)) continue;
 
-                String vectorStr = null;
-                try {
-                    Map<String, Object> embReq = new HashMap<>();
-                    embReq.put("text", text);
-                    if (aiRuntimeConfigService != null) {
-                        aiRuntimeConfigService.applyRuntimeSettings(embReq);
-                    }
-                    Map<String, Object> embResp = getEffectiveRestClient().post()
-                            .uri("/v1/embeddings")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .body(embReq)
-                            .retrieve()
-                            .body(Map.class);
-                    if (embResp != null && embResp.get("embedding") instanceof List<?> vList) {
-                        vectorStr = formatVector(vList);
-                    }
-                } catch (Exception ex) {
-                    log.debug("[RAG-Embedding] Lỗi tạo vector cho chunk docId={}: {}", docId, ex.getMessage());
-                }
+                String vectorStr = generateEmbeddingVector(text);
 
                 try {
                     if (vectorStr != null) {
@@ -2632,25 +2601,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
             } catch (Exception ignored) {}
         }
 
-        String vectorStr = null;
-        try {
-            Map<String, Object> embReq = new HashMap<>();
-            embReq.put("text", cleanContent);
-            if (aiRuntimeConfigService != null) {
-                aiRuntimeConfigService.applyRuntimeSettings(embReq);
-            }
-            Map<String, Object> embResp = getEffectiveRestClient().post()
-                    .uri("/v1/embeddings")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(embReq)
-                    .retrieve()
-                    .body(Map.class);
-            if (embResp != null && embResp.get("embedding") instanceof List<?> vList) {
-                vectorStr = formatVector(vList);
-            }
-        } catch (Exception ex) {
-            log.debug("[KnowledgeChunks] Không thể tạo vector cho manual chunk: {}", ex.getMessage());
-        }
+        String vectorStr = generateEmbeddingVector(cleanContent);
 
         Long newChunkId;
         if (vectorStr != null) {
@@ -2681,5 +2632,114 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 vectorStr != null,
                 java.time.OffsetDateTime.now()
         );
+    }
+
+    @Override
+    public com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem updateKnowledgeChunk(
+            Long chunkId, String sourcePath, String content) {
+        if (chunkId == null) {
+            throw new IllegalArgumentException("Thiếu chunkId.");
+        }
+        if (!StringUtils.hasText(content)) {
+            throw new IllegalArgumentException("Nội dung khối tri thức không được để trống.");
+        }
+        if (jdbcTemplate == null) {
+            throw new IllegalStateException("JdbcTemplate không khả dụng.");
+        }
+        Map<String, Object> existing;
+        try {
+            existing = jdbcTemplate.queryForMap(
+                    "SELECT chunk_id, repository_id, document_id, source_path, commit_hash FROM knowledge_chunks WHERE chunk_id = ?",
+                    chunkId);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Không tìm thấy khối tri thức #" + chunkId);
+        }
+
+        Long repoId = ((Number) existing.get("repository_id")).longValue();
+        if (tenantAccessService != null) {
+            tenantAccessService.requireRepositoryAccess(repoId);
+        }
+        Long docId = existing.get("document_id") instanceof Number n ? n.longValue() : null;
+        String cleanContent = content.trim();
+        String cleanSource = StringUtils.hasText(sourcePath)
+                ? sourcePath.trim()
+                : String.valueOf(existing.getOrDefault("source_path", "manual-note"));
+        String commitHash = existing.get("commit_hash") != null ? String.valueOf(existing.get("commit_hash")) : "manual";
+
+        String vectorStr = generateEmbeddingVector(cleanContent);
+        if (vectorStr != null) {
+            jdbcTemplate.update(
+                    "UPDATE knowledge_chunks SET source_path = ?, content = ?, embedding = ?::vector WHERE chunk_id = ?",
+                    cleanSource, cleanContent, vectorStr, chunkId);
+        } else {
+            jdbcTemplate.update(
+                    "UPDATE knowledge_chunks SET source_path = ?, content = ?, embedding = NULL WHERE chunk_id = ?",
+                    cleanSource, cleanContent, chunkId);
+        }
+
+        return new com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem(
+                chunkId,
+                repoId,
+                null,
+                docId,
+                null,
+                cleanSource,
+                cleanContent,
+                cleanContent.length(),
+                1,
+                commitHash,
+                vectorStr != null,
+                java.time.OffsetDateTime.now()
+        );
+    }
+
+    @Override
+    public void deleteKnowledgeChunk(Long chunkId) {
+        if (chunkId == null || jdbcTemplate == null) {
+            return;
+        }
+        Long repoId;
+        try {
+            repoId = jdbcTemplate.queryForObject(
+                    "SELECT repository_id FROM knowledge_chunks WHERE chunk_id = ?", Long.class, chunkId);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Không tìm thấy khối tri thức #" + chunkId);
+        }
+        if (tenantAccessService != null && repoId != null) {
+            tenantAccessService.requireRepositoryAccess(repoId);
+        }
+        jdbcTemplate.update("DELETE FROM knowledge_chunks WHERE chunk_id = ?", chunkId);
+    }
+
+    @SuppressWarnings("unchecked")
+    private String generateEmbeddingVector(String text) {
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        try {
+            Map<String, Object> embReq = new HashMap<>();
+            embReq.put("text", text);
+            if (aiRuntimeConfigService != null) {
+                aiRuntimeConfigService.applyRuntimeSettings(embReq);
+            }
+            Map<String, Object> embResp = getEffectiveRestClient().post()
+                    .uri("/v1/embeddings")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(embReq)
+                    .retrieve()
+                    .body(Map.class);
+            if (embResp != null && embResp.get("embedding") instanceof List<?> vList) {
+                return formatVector(vList);
+            }
+        } catch (Exception ex) {
+            log.debug("[RAG-Embedding] AI Engine /v1/embeddings không khả dụng, thử Gemini trực tiếp: {}", ex.getMessage());
+        }
+        if (geminiDirectClient != null) {
+            Long wsId = tenantAccessService != null ? tenantAccessService.resolveReadWorkspaceId(null) : null;
+            return geminiDirectClient.embedText(text, wsId)
+                    .map(this::formatVector)
+                    .orElse(null);
+        }
+        return null;
     }
 }

@@ -108,13 +108,14 @@ const WEBHOOK_EVENT_OPTIONS = [
 
 export default function CaiDatPage() {
   const { roles } = useSession();
+  const isAdmin = roles.includes("ADMIN");
   const canManageIntegrations =
     roles.includes("ADMIN") || roles.includes("TECH_LEAD") || roles.includes("MANAGER");
   const canManageCiTokens =
     roles.includes("ADMIN") || roles.includes("TECH_LEAD") || roles.includes("DEVELOPER");
 
   const [activeTab, setActiveTab] = useState<
-    "cloud" | "local" | "pr_blocking" | "notifications" | "integrations" | "ci_tokens" | "policies"
+    "cloud" | "local" | "pr_blocking" | "notifications" | "integrations" | "ci_tokens" | "policies" | "context_ai_public"
   >("cloud");
 
   // State cấu hình AI
@@ -156,6 +157,13 @@ export default function CaiDatPage() {
     Record<string, { type: "success" | "error"; text: string }>
   >({});
   const [revealedWebhookFields, setRevealedWebhookFields] = useState<Record<string, boolean>>({});
+
+  // State Context AI Public (chỉ ADMIN)
+  const [contextAiPublic, setContextAiPublic] = useState<string>("");
+  const [contextAiPublicLoading, setContextAiPublicLoading] = useState<boolean>(false);
+  const [contextAiPublicSaving, setContextAiPublicSaving] = useState<boolean>(false);
+  const [contextAiPublicMsg, setContextAiPublicMsg] = useState<string | null>(null);
+  const [contextAiPublicError, setContextAiPublicError] = useState<string | null>(null);
 
   // State CI/CD Tokens & GitHub Actions Generator
   const [ciTokens, setCiTokens] = useState<CiTokenItem[]>([]);
@@ -391,9 +399,41 @@ export default function CaiDatPage() {
       loadCiTokensData();
     } else if (activeTab === "policies") {
       loadPoliciesData();
+    } else if (activeTab === "context_ai_public" && isAdmin) {
+      loadContextAiPublic();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, [activeTab, isAdmin]);
+
+  async function loadContextAiPublic() {
+    setContextAiPublicLoading(true);
+    setContextAiPublicError(null);
+    try {
+      const res = await apiClient.get<{ content?: string }>("/api/v1/settings/context-ai-public");
+      setContextAiPublic(res.data?.content || "");
+    } catch (err: any) {
+      setContextAiPublicError(err?.response?.data?.message || err?.message || "Không thể tải Context AI Public.");
+    } finally {
+      setContextAiPublicLoading(false);
+    }
+  }
+
+  async function handleSaveContextAiPublic() {
+    setContextAiPublicSaving(true);
+    setContextAiPublicMsg(null);
+    setContextAiPublicError(null);
+    try {
+      const res = await apiClient.put<{ content?: string }>("/api/v1/settings/context-ai-public", {
+        content: contextAiPublic,
+      });
+      setContextAiPublic(res.data?.content ?? contextAiPublic);
+      setContextAiPublicMsg("Đã lưu tri thức mặc định Context AI Public thành công.");
+    } catch (err: any) {
+      setContextAiPublicError(err?.response?.data?.message || err?.message || "Không thể lưu Context AI Public.");
+    } finally {
+      setContextAiPublicSaving(false);
+    }
+  }
 
   async function handleCreateCiToken(e: React.FormEvent) {
     e.preventDefault();
@@ -921,6 +961,30 @@ jobs:
             <ShieldAlert size={16} />
             Chính sách Cập nhật
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("context_ai_public")}
+              style={{
+                padding: "8px 20px",
+                borderRadius: 6,
+                border: "none",
+                background: activeTab === "context_ai_public" ? "#ffffff" : "transparent",
+                color: activeTab === "context_ai_public" ? "#0f766e" : "#64748b",
+                fontWeight: activeTab === "context_ai_public" ? 700 : 500,
+                fontSize: 13.5,
+                boxShadow: activeTab === "context_ai_public" ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                transition: "all 150ms ease",
+              }}
+            >
+              <ShieldCheck size={16} />
+              Context AI Public
+            </button>
+          )}
         </div>
 
         {/* Card Container */}
@@ -1631,9 +1695,10 @@ jobs:
                             </div>
                           </div>
 
-                          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: canManageIntegrations ? "pointer" : "not-allowed", opacity: canManageIntegrations ? 1 : 0.65 }}>
                             <input
                               type="checkbox"
+                              disabled={!canManageIntegrations}
                               checked={item.enabled}
                               onChange={(e) =>
                                 updateIntegrationField(item.provider, { enabled: e.target.checked })
@@ -1652,43 +1717,46 @@ jobs:
                               </label>
                               <div style={{ position: "relative" }}>
                                 <input
-                                  type={revealedWebhookFields[`${item.provider}:apiToken`] ? "text" : "password"}
+                                  type={canManageIntegrations && revealedWebhookFields[`${item.provider}:apiToken`] ? "text" : "password"}
+                                  disabled={!canManageIntegrations}
                                   autoComplete="off"
                                   className="ld-input"
-                                  style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                  style={{ width: "100%", height: 38, fontSize: 13, paddingRight: canManageIntegrations ? 40 : 12 }}
                                   value={item.apiToken || ""}
                                   onChange={(e) =>
                                     updateIntegrationField(item.provider, { apiToken: e.target.value })
                                   }
                                   placeholder="123456789:ABCdefGHIjklMNOpqrSTUvwxYZ (lấy từ @BotFather)"
                                 />
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setRevealedWebhookFields((prev) => ({
-                                      ...prev,
-                                      [`${item.provider}:apiToken`]: !prev[`${item.provider}:apiToken`],
-                                    }))
-                                  }
-                                  title={revealedWebhookFields[`${item.provider}:apiToken`] ? "Ẩn Bot Token" : "Hiện Bot Token"}
-                                  aria-label={revealedWebhookFields[`${item.provider}:apiToken`] ? "Ẩn Bot Token" : "Hiện Bot Token"}
-                                  style={{
-                                    position: "absolute",
-                                    right: 8,
-                                    top: "50%",
-                                    transform: "translateY(-50%)",
-                                    border: "none",
-                                    background: "transparent",
-                                    color: "#64748b",
-                                    cursor: "pointer",
-                                    padding: 4,
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                  }}
-                                >
-                                  {revealedWebhookFields[`${item.provider}:apiToken`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                                </button>
+                                {canManageIntegrations && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedWebhookFields((prev) => ({
+                                        ...prev,
+                                        [`${item.provider}:apiToken`]: !prev[`${item.provider}:apiToken`],
+                                      }))
+                                    }
+                                    title={revealedWebhookFields[`${item.provider}:apiToken`] ? "Ẩn Bot Token" : "Hiện Bot Token"}
+                                    aria-label={revealedWebhookFields[`${item.provider}:apiToken`] ? "Ẩn Bot Token" : "Hiện Bot Token"}
+                                    style={{
+                                      position: "absolute",
+                                      right: 8,
+                                      top: "50%",
+                                      transform: "translateY(-50%)",
+                                      border: "none",
+                                      background: "transparent",
+                                      color: "#64748b",
+                                      cursor: "pointer",
+                                      padding: 4,
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                    }}
+                                  >
+                                    {revealedWebhookFields[`${item.provider}:apiToken`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                                  </button>
+                                )}
                               </div>
                             </div>
 
@@ -1698,43 +1766,46 @@ jobs:
                               </label>
                               <div style={{ position: "relative" }}>
                                 <input
-                                  type={revealedWebhookFields[`${item.provider}:chatId`] ? "text" : "password"}
+                                  type={canManageIntegrations && revealedWebhookFields[`${item.provider}:chatId`] ? "text" : "password"}
+                                  disabled={!canManageIntegrations}
                                   autoComplete="off"
                                   className="ld-input"
-                                  style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                  style={{ width: "100%", height: 38, fontSize: 13, paddingRight: canManageIntegrations ? 40 : 12 }}
                                   value={item.channelName || ""}
                                   onChange={(e) =>
                                     updateIntegrationField(item.provider, { channelName: e.target.value })
                                   }
                                   placeholder="-1001234567890 hoặc @ten_kenh"
                                 />
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setRevealedWebhookFields((prev) => ({
-                                      ...prev,
-                                      [`${item.provider}:chatId`]: !prev[`${item.provider}:chatId`],
-                                    }))
-                                  }
-                                  title={revealedWebhookFields[`${item.provider}:chatId`] ? "Ẩn Chat ID" : "Hiện Chat ID"}
-                                  aria-label={revealedWebhookFields[`${item.provider}:chatId`] ? "Ẩn Chat ID" : "Hiện Chat ID"}
-                                  style={{
-                                    position: "absolute",
-                                    right: 8,
-                                    top: "50%",
-                                    transform: "translateY(-50%)",
-                                    border: "none",
-                                    background: "transparent",
-                                    color: "#64748b",
-                                    cursor: "pointer",
-                                    padding: 4,
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                  }}
-                                >
-                                  {revealedWebhookFields[`${item.provider}:chatId`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                                </button>
+                                {canManageIntegrations && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedWebhookFields((prev) => ({
+                                        ...prev,
+                                        [`${item.provider}:chatId`]: !prev[`${item.provider}:chatId`],
+                                      }))
+                                    }
+                                    title={revealedWebhookFields[`${item.provider}:chatId`] ? "Ẩn Chat ID" : "Hiện Chat ID"}
+                                    aria-label={revealedWebhookFields[`${item.provider}:chatId`] ? "Ẩn Chat ID" : "Hiện Chat ID"}
+                                    style={{
+                                      position: "absolute",
+                                      right: 8,
+                                      top: "50%",
+                                      transform: "translateY(-50%)",
+                                      border: "none",
+                                      background: "transparent",
+                                      color: "#64748b",
+                                      cursor: "pointer",
+                                      padding: 4,
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                    }}
+                                  >
+                                    {revealedWebhookFields[`${item.provider}:chatId`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1745,43 +1816,46 @@ jobs:
                             </label>
                             <div style={{ position: "relative" }}>
                               <input
-                                type={revealedWebhookFields[`${item.provider}:url`] ? "url" : "password"}
+                                type={canManageIntegrations && revealedWebhookFields[`${item.provider}:url`] ? "url" : "password"}
+                                disabled={!canManageIntegrations}
                                 autoComplete="off"
                                 className="ld-input"
-                                style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                style={{ width: "100%", height: 38, fontSize: 13, paddingRight: canManageIntegrations ? 40 : 12 }}
                                 value={item.webhookUrl || ""}
                                 onChange={(e) =>
                                   updateIntegrationField(item.provider, { webhookUrl: e.target.value })
                                 }
                                 placeholder={meta.placeholderUrl}
                               />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setRevealedWebhookFields((prev) => ({
-                                    ...prev,
-                                    [`${item.provider}:url`]: !prev[`${item.provider}:url`],
-                                  }))
-                                }
-                                title={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
-                                aria-label={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
-                                style={{
-                                  position: "absolute",
-                                  right: 8,
-                                  top: "50%",
-                                  transform: "translateY(-50%)",
-                                  border: "none",
-                                  background: "transparent",
-                                  color: "#64748b",
-                                  cursor: "pointer",
-                                  padding: 4,
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                }}
-                              >
-                                {revealedWebhookFields[`${item.provider}:url`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                              </button>
+                              {canManageIntegrations && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedWebhookFields((prev) => ({
+                                      ...prev,
+                                      [`${item.provider}:url`]: !prev[`${item.provider}:url`],
+                                    }))
+                                  }
+                                  title={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
+                                  aria-label={revealedWebhookFields[`${item.provider}:url`] ? "Ẩn Webhook URL" : "Hiện Webhook URL"}
+                                  style={{
+                                    position: "absolute",
+                                    right: 8,
+                                    top: "50%",
+                                    transform: "translateY(-50%)",
+                                    border: "none",
+                                    background: "transparent",
+                                    color: "#64748b",
+                                    cursor: "pointer",
+                                    padding: 4,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                  }}
+                                >
+                                  {revealedWebhookFields[`${item.provider}:url`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
@@ -1793,43 +1867,46 @@ jobs:
                             </label>
                             <div style={{ position: "relative" }}>
                               <input
-                                type={revealedWebhookFields[`${item.provider}:secret`] ? "text" : "password"}
+                                type={canManageIntegrations && revealedWebhookFields[`${item.provider}:secret`] ? "text" : "password"}
+                                disabled={!canManageIntegrations}
                                 autoComplete="off"
                                 className="ld-input"
-                                style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                style={{ width: "100%", height: 38, fontSize: 13, paddingRight: canManageIntegrations ? 40 : 12 }}
                                 value={item.secret || ""}
                                 onChange={(e) =>
                                   updateIntegrationField(item.provider, { secret: e.target.value })
                                 }
                                 placeholder="Nhập chuỗi bí mật HMAC..."
                               />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setRevealedWebhookFields((prev) => ({
-                                    ...prev,
-                                    [`${item.provider}:secret`]: !prev[`${item.provider}:secret`],
-                                  }))
-                                }
-                                title={revealedWebhookFields[`${item.provider}:secret`] ? "Ẩn HMAC Secret" : "Hiện HMAC Secret"}
-                                aria-label={revealedWebhookFields[`${item.provider}:secret`] ? "Ẩn HMAC Secret" : "Hiện HMAC Secret"}
-                                style={{
-                                  position: "absolute",
-                                  right: 8,
-                                  top: "50%",
-                                  transform: "translateY(-50%)",
-                                  border: "none",
-                                  background: "transparent",
-                                  color: "#64748b",
-                                  cursor: "pointer",
-                                  padding: 4,
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                }}
-                              >
-                                {revealedWebhookFields[`${item.provider}:secret`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                              </button>
+                              {canManageIntegrations && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedWebhookFields((prev) => ({
+                                      ...prev,
+                                      [`${item.provider}:secret`]: !prev[`${item.provider}:secret`],
+                                    }))
+                                  }
+                                  title={revealedWebhookFields[`${item.provider}:secret`] ? "Ẩn HMAC Secret" : "Hiện HMAC Secret"}
+                                  aria-label={revealedWebhookFields[`${item.provider}:secret`] ? "Ẩn HMAC Secret" : "Hiện HMAC Secret"}
+                                  style={{
+                                    position: "absolute",
+                                    right: 8,
+                                    top: "50%",
+                                    transform: "translateY(-50%)",
+                                    border: "none",
+                                    background: "transparent",
+                                    color: "#64748b",
+                                    cursor: "pointer",
+                                    padding: 4,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                  }}
+                                >
+                                  {revealedWebhookFields[`${item.provider}:secret`] ? <EyeOff size={16} /> : <Eye size={16} />}
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
@@ -2621,6 +2698,75 @@ jobs:
                   </div>
                 )}
               </div>
+            </div>
+          ) : activeTab === "context_ai_public" && isAdmin ? (
+            /* TIỆN ÍCH: CONTEXT AI PUBLIC (CHỈ ADMIN) */
+            <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 18 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ShieldCheck size={18} style={{ color: "#0f766e" }} />
+                <div>
+                  <h2 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
+                    Context AI Public (Tri thức mặc định cho ZaZa AI)
+                  </h2>
+                  <p style={{ fontSize: 12.5, color: "#64748b", margin: "4px 0 0 0" }}>
+                    Chỉ Quản trị viên (ADMIN) mới có quyền cấu hình mục này. Khi các vai trò khác hỏi câu hỏi chung hoặc hỏi thông tin ngoài quyền truy cập dữ liệu, ZaZa AI sẽ dựa vào nội dung này để trả lời.
+                  </p>
+                </div>
+              </div>
+
+              {contextAiPublicLoading ? (
+                <div style={{ padding: 24, textAlign: "center", color: "#64748b", fontSize: 13 }}>
+                  <RefreshCw size={18} className="animate-spin" style={{ margin: "0 auto 8px" }} />
+                  Đang tải Context AI Public...
+                </div>
+              ) : (
+                <>
+                  <textarea
+                    rows={12}
+                    value={contextAiPublic}
+                    onChange={(e) => setContextAiPublic(e.target.value)}
+                    placeholder="Nhập quy định chung, thông tin giới thiệu hệ thống, hướng dẫn quy trình làm việc hoặc FAQ mà mọi vai trò đều có thể hỏi ZaZa AI..."
+                    style={{
+                      width: "100%",
+                      padding: 12,
+                      borderRadius: 8,
+                      border: "1px solid #cbd5e1",
+                      fontSize: 13.5,
+                      lineHeight: 1.6,
+                      outline: "none",
+                      resize: "vertical",
+                      fontFamily: "inherit",
+                    }}
+                  />
+
+                  {contextAiPublicError && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 8, background: "#fef2f2", color: "#b91c1c", fontSize: 12.5 }}>
+                      <AlertCircle size={16} />
+                      <span>{contextAiPublicError}</span>
+                    </div>
+                  )}
+
+                  {contextAiPublicMsg && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 8, background: "#ecfdf5", color: "#047857", fontSize: 12.5 }}>
+                      <CheckCircle2 size={16} />
+                      <span>{contextAiPublicMsg}</span>
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <button
+                      type="button"
+                      onClick={handleSaveContextAiPublic}
+                      disabled={contextAiPublicSaving}
+                      className="ld-btn ld-btn-primary"
+                      style={{ background: "#0f766e", color: "#ffffff", gap: 6, padding: "8px 18px" }}
+                    >
+                      {contextAiPublicSaving ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
+                      <span>{contextAiPublicSaving ? "Đang lưu..." : "Lưu Context AI Public"}</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           ) : null}
         </div>

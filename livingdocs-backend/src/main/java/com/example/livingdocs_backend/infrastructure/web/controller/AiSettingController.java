@@ -25,8 +25,10 @@ import java.util.*;
 public class AiSettingController {
 
     private final com.example.livingdocs_backend.application.service.AiRuntimeConfigService aiRuntimeConfigService;
+    private final SpringDataAdminSettingRepository adminSettingRepository;
     private final ObjectMapper objectMapper;
     public static final String AI_SETTING_KEY = "ai_configuration";
+    public static final String CONTEXT_AI_PUBLIC_KEY = "context_ai_public";
 
     @GetMapping("/ai")
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
@@ -99,6 +101,52 @@ public class AiSettingController {
             errorResult.put("models", Collections.emptyList());
             errorResult.put("message", "Không thể kết nối đến AI Local (" + ex.getMessage() + "). Hãy kiểm tra xem ứng dụng Ollama đã được mở chưa.");
             return ResponseEntity.ok(errorResult);
+        }
+    }
+
+    @GetMapping("/context-ai-public")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> getContextAiPublic() {
+        String content = "";
+        Instant updatedAt = null;
+        Optional<AdminSettingEntity> opt = adminSettingRepository.findById(CONTEXT_AI_PUBLIC_KEY);
+        if (opt.isPresent()) {
+            updatedAt = opt.get().getUpdatedAt();
+            try {
+                JsonNode node = objectMapper.readTree(opt.get().getSettingValue());
+                content = node.path("content").asText("");
+            } catch (Exception ignored) {}
+        }
+        Map<String, Object> resp = new HashMap<>();
+        resp.put("content", content);
+        resp.put("updatedAt", updatedAt);
+        return ResponseEntity.ok(resp);
+    }
+
+    @PutMapping("/context-ai-public")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> saveContextAiPublic(
+            @RequestBody Map<String, Object> body,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal com.example.livingdocs_backend.infrastructure.security.UserPrincipal principal) {
+        String content = body != null && body.get("content") != null
+                ? String.valueOf(body.get("content")).trim()
+                : "";
+        try {
+            String json = objectMapper.writeValueAsString(Map.of("content", content));
+            AdminSettingEntity entity = adminSettingRepository.findById(CONTEXT_AI_PUBLIC_KEY)
+                    .orElseGet(() -> AdminSettingEntity.builder().settingKey(CONTEXT_AI_PUBLIC_KEY).build());
+            entity.setSettingValue(json);
+            if (principal != null && principal.getUserId() != null) {
+                entity.setUpdatedBy(principal.getUserId());
+            }
+            entity.setUpdatedAt(Instant.now());
+            AdminSettingEntity saved = adminSettingRepository.save(entity);
+            Map<String, Object> resp = new HashMap<>();
+            resp.put("content", content);
+            resp.put("updatedAt", saved.getUpdatedAt());
+            return ResponseEntity.ok(resp);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Không thể lưu Context AI Public: " + ex.getMessage(), ex);
         }
     }
 

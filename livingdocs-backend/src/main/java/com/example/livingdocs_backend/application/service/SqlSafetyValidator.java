@@ -158,6 +158,50 @@ public class SqlSafetyValidator {
         return new ValidatedSql(sql, List.copyOf(referencedTables), Set.copyOf(cteAliases));
     }
 
+    public static Set<String> allowedTablesForRole(String role) {
+        String norm = role != null ? role.trim().toUpperCase(Locale.ROOT) : "DEVELOPER";
+        if (norm.startsWith("ROLE_")) {
+            norm = norm.substring(5);
+        }
+        return switch (norm) {
+            case "ADMIN" -> ALLOWED_TABLES;
+            case "MANAGER", "TECH_LEAD" -> Set.of(
+                    "repositories", "pull_requests", "commits", "code_entities",
+                    "doc_templates", "document_template_versions", "doc_collections",
+                    "documents", "document_versions", "reviews", "review_comments",
+                    "doc_code_links", "changelogs", "document_change_alerts",
+                    "drift_alerts", "v_unified_drift_alerts", "document_change_policies",
+                    "document_update_policies", "manager_approval_policies",
+                    "manager_approval_delegations", "knowledge_chunks", "jobs",
+                    "workspace_members", "v_member_directory"
+            );
+            case "STAFF" -> Set.of(
+                    "repositories", "doc_templates", "doc_collections",
+                    "documents", "document_versions", "reviews", "review_comments",
+                    "changelogs", "document_change_alerts", "drift_alerts",
+                    "v_unified_drift_alerts", "knowledge_chunks"
+            );
+            default -> Set.of(
+                    "repositories", "pull_requests", "commits", "code_entities",
+                    "documents", "document_versions", "doc_code_links",
+                    "changelogs", "document_change_alerts", "drift_alerts",
+                    "v_unified_drift_alerts", "knowledge_chunks", "jobs"
+            );
+        };
+    }
+
+    public ValidatedSql validateForRole(String rawSql, String role) {
+        ValidatedSql validated = validate(rawSql);
+        Set<String> roleAllowed = allowedTablesForRole(role);
+        for (String table : validated.referencedTables()) {
+            if (!roleAllowed.contains(table)) {
+                throw new SecurityException("Vai trò " + (role != null ? role : "DEVELOPER")
+                        + " không được phép truy vấn bảng '" + table + "'.");
+            }
+        }
+        return validated;
+    }
+
     private int parseCteHeader(List<Token> tokens, Set<String> cteAliases) {
         int i = 1; // after WITH
         while (i < tokens.size()) {

@@ -26,6 +26,8 @@ import {
   ChevronRight,
   Plus,
   X,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { documentService } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
@@ -61,6 +63,7 @@ export default function CoSoTriThucPage() {
   const [loadingChunks, setLoadingChunks] = useState<boolean>(false);
   const [repoChunkCounts, setRepoChunkCounts] = useState<Record<string, number>>({});
   const [showAddChunkModal, setShowAddChunkModal] = useState<boolean>(false);
+  const [editingChunkId, setEditingChunkId] = useState<number | null>(null);
   const [newChunkRepoId, setNewChunkRepoId] = useState<string>("");
   const [newChunkDocId, setNewChunkDocId] = useState<string>("");
   const [newChunkSource, setNewChunkSource] = useState<string>("");
@@ -282,6 +285,7 @@ export default function CoSoTriThucPage() {
       selectedRepoId !== "all"
         ? selectedRepoId
         : (sortedChatRepos[0] ? String(sortedChatRepos[0].repositoryId) : "");
+    setEditingChunkId(null);
     setNewChunkRepoId(defaultRepo);
     setNewChunkDocId(chunkDocIdFilter !== null ? String(chunkDocIdFilter) : "");
     setNewChunkSource("");
@@ -290,9 +294,34 @@ export default function CoSoTriThucPage() {
     setShowAddChunkModal(true);
   };
 
+  const openEditChunkModal = (chunk: KnowledgeChunkItem) => {
+    setEditingChunkId(chunk.chunkId);
+    setNewChunkRepoId(String(chunk.repositoryId));
+    setNewChunkDocId(chunk.documentId ? String(chunk.documentId) : "");
+    setNewChunkSource(chunk.sourcePath || "");
+    setNewChunkContent(chunk.content || "");
+    setAddChunkError(null);
+    setShowAddChunkModal(true);
+  };
+
+  const handleDeleteChunk = async (chunkId: number) => {
+    if (typeof window !== "undefined" && !window.confirm("Bạn có chắc muốn xóa khối tri thức này?")) {
+      return;
+    }
+    try {
+      await documentService.deleteKnowledgeChunk(chunkId);
+      await fetchKnowledgeChunks();
+    } catch (err: any) {
+      setReindexMessage({
+        text: `Xóa khối tri thức thất bại: ${err?.response?.data?.message || err?.message || "Lỗi kết nối"}`,
+        type: "error",
+      });
+    }
+  };
+
   const handleCreateChunk = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newChunkRepoId) {
+    if (editingChunkId === null && !newChunkRepoId) {
       setAddChunkError("Vui lòng chọn kho lưu trữ.");
       return;
     }
@@ -303,17 +332,26 @@ export default function CoSoTriThucPage() {
     setSavingChunk(true);
     setAddChunkError(null);
     try {
-      await documentService.createKnowledgeChunk({
-        repositoryId: Number(newChunkRepoId),
-        documentId: newChunkDocId ? Number(newChunkDocId) : null,
-        sourcePath: newChunkSource.trim() || undefined,
-        content: newChunkContent.trim(),
-      });
-      setShowAddChunkModal(false);
-      setChunkPage(0);
-      await fetchKnowledgeChunks({ page: 0 });
+      if (editingChunkId !== null) {
+        await documentService.updateKnowledgeChunk(editingChunkId, {
+          sourcePath: newChunkSource.trim() || undefined,
+          content: newChunkContent.trim(),
+        });
+        setShowAddChunkModal(false);
+        await fetchKnowledgeChunks();
+      } else {
+        await documentService.createKnowledgeChunk({
+          repositoryId: Number(newChunkRepoId),
+          documentId: newChunkDocId ? Number(newChunkDocId) : null,
+          sourcePath: newChunkSource.trim() || undefined,
+          content: newChunkContent.trim(),
+        });
+        setShowAddChunkModal(false);
+        setChunkPage(0);
+        await fetchKnowledgeChunks({ page: 0 });
+      }
     } catch (err: any) {
-      setAddChunkError(err?.response?.data?.message || err?.message || "Không thể thêm khối tri thức.");
+      setAddChunkError(err?.response?.data?.message || err?.message || "Không thể lưu khối tri thức.");
     } finally {
       setSavingChunk(false);
     }
@@ -1123,6 +1161,28 @@ export default function CoSoTriThucPage() {
 
                           <button
                             type="button"
+                            onClick={() => openEditChunkModal(chunk)}
+                            className="ld-btn ld-btn-secondary"
+                            style={{ fontSize: 11, padding: "3px 8px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                            title="Chỉnh sửa khối tri thức"
+                          >
+                            <Pencil size={12} />
+                            <span>Sửa</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteChunk(chunk.chunkId)}
+                            className="ld-btn ld-btn-secondary"
+                            style={{ fontSize: 11, padding: "3px 8px", display: "inline-flex", alignItems: "center", gap: 4, color: "#dc2626" }}
+                            title="Xóa khối tri thức"
+                          >
+                            <Trash2 size={12} />
+                            <span>Xóa</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => handleCopyContent(chunk.content, copyKey)}
                             className="ld-btn ld-btn-secondary"
                             style={{ fontSize: 11, padding: "3px 8px", display: "inline-flex", alignItems: "center", gap: 4 }}
@@ -1469,7 +1529,7 @@ export default function CoSoTriThucPage() {
             >
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                 <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#0f172a" }}>
-                  Thêm khối tri thức mới
+                  {editingChunkId !== null ? "Chỉnh sửa khối tri thức" : "Thêm khối tri thức mới"}
                 </h2>
                 <button
                   type="button"
@@ -1482,44 +1542,48 @@ export default function CoSoTriThucPage() {
               </div>
 
               <form onSubmit={handleCreateChunk} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div>
-                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                    Kho lưu trữ *
-                  </label>
-                  <select
-                    value={newChunkRepoId}
-                    onChange={(e) => setNewChunkRepoId(e.target.value)}
-                    className="ld-select"
-                    style={{ width: "100%", fontSize: 13, padding: "7px 10px", borderRadius: 8 }}
-                  >
-                    {repositories.map((repo) => (
-                      <option key={repo.repositoryId} value={String(repo.repositoryId)}>
-                        {repo.repoFullName || repo.repoName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {editingChunkId === null && (
+                  <>
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+                        Kho lưu trữ *
+                      </label>
+                      <select
+                        value={newChunkRepoId}
+                        onChange={(e) => setNewChunkRepoId(e.target.value)}
+                        className="ld-select"
+                        style={{ width: "100%", fontSize: 13, padding: "7px 10px", borderRadius: 8 }}
+                      >
+                        {repositories.map((repo) => (
+                          <option key={repo.repositoryId} value={String(repo.repositoryId)}>
+                            {repo.repoFullName || repo.repoName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div>
-                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                    Tài liệu liên kết (tuỳ chọn)
-                  </label>
-                  <select
-                    value={newChunkDocId}
-                    onChange={(e) => setNewChunkDocId(e.target.value)}
-                    className="ld-select"
-                    style={{ width: "100%", fontSize: 13, padding: "7px 10px", borderRadius: 8 }}
-                  >
-                    <option value="">Chung cho kho lưu trữ</option>
-                    {documents
-                      .filter((d) => !newChunkRepoId || String(d.repoId) === newChunkRepoId)
-                      .map((d) => (
-                        <option key={d.docId} value={String(d.docId)}>
-                          {d.title}
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+                        Tài liệu liên kết (tuỳ chọn)
+                      </label>
+                      <select
+                        value={newChunkDocId}
+                        onChange={(e) => setNewChunkDocId(e.target.value)}
+                        className="ld-select"
+                        style={{ width: "100%", fontSize: 13, padding: "7px 10px", borderRadius: 8 }}
+                      >
+                        <option value="">Chung cho kho lưu trữ</option>
+                        {documents
+                          .filter((d) => !newChunkRepoId || String(d.repoId) === newChunkRepoId)
+                          .map((d) => (
+                            <option key={d.docId} value={String(d.docId)}>
+                              {d.title}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>

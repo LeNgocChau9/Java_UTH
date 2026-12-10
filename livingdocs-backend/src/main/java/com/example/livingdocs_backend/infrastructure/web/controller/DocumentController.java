@@ -301,6 +301,25 @@ public class DocumentController {
                 .body(documentServicePort.createKnowledgeChunk(repoId, docId, sourcePath, content));
     }
 
+    @PutMapping("/chunks/{chunkId}")
+    @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
+    @Operation(summary = "Cập nhật khối tri thức", description = "Chỉnh sửa nội dung/nguồn của một chunk và tự động lập lại chỉ mục vector.")
+    public ResponseEntity<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem> updateKnowledgeChunk(
+            @PathVariable Long chunkId,
+            @RequestBody Map<String, Object> body) {
+        String sourcePath = body.get("sourcePath") != null ? String.valueOf(body.get("sourcePath")) : null;
+        String content = body.get("content") != null ? String.valueOf(body.get("content")) : null;
+        return ResponseEntity.ok(documentServicePort.updateKnowledgeChunk(chunkId, sourcePath, content));
+    }
+
+    @DeleteMapping("/chunks/{chunkId}")
+    @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
+    @Operation(summary = "Xóa khối tri thức", description = "Xóa một chunk khỏi bảng knowledge_chunks.")
+    public ResponseEntity<Map<String, Object>> deleteKnowledgeChunk(@PathVariable Long chunkId) {
+        documentServicePort.deleteKnowledgeChunk(chunkId);
+        return ResponseEntity.ok(Map.of("status", 200, "message", "Đã xóa khối tri thức #" + chunkId));
+    }
+
     @DeleteMapping("/{docId}")
     @PreAuthorize("hasAnyRole('DEVELOPER','MANAGER','TECH_LEAD','ADMIN')")
     @Operation(summary = "Xóa tài liệu", description = "Xóa tài liệu cùng toàn bộ lịch sử các phiên bản liên quan và ghi nhận audit log. Chặn xóa tài liệu đã PUBLISHED.")

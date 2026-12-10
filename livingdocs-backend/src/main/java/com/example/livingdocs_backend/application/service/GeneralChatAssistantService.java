@@ -90,6 +90,28 @@ public class GeneralChatAssistantService {
             }
         }
 
+        String publicContext = loadPublicContext();
+        String roleRestrictionNote = payload.get("role_restriction_note") != null
+                ? String.valueOf(payload.get("role_restriction_note")).trim()
+                : "";
+        if (!publicContext.isBlank()) {
+            payload.put("public_context", publicContext);
+            List<Map<String, Object>> mergedChunks = new ArrayList<>();
+            mergedChunks.add(Map.of(
+                    "source_path", "Context AI Public (Admin)",
+                    "content", publicContext
+            ));
+            if (payload.get("context_chunks") instanceof List<?> existing) {
+                for (Object item : existing) {
+                    if (item instanceof Map<?, ?> m) {
+                        mergedChunks.add((Map<String, Object>) m);
+                    }
+                }
+            }
+            payload.put("context_chunks", mergedChunks);
+            payload.put("contextChunks", mergedChunks);
+        }
+
         if (restClient != null) {
             try {
                 Map<String, Object> response = restClient.post()
@@ -112,6 +134,14 @@ public class GeneralChatAssistantService {
         if (geminiDirectClient != null && geminiDirectClient.isAvailable()) {
             try {
                 StringBuilder ragContext = new StringBuilder();
+                if (!roleRestrictionNote.isBlank()) {
+                    ragContext.append("### QUY TẮC PHÂN QUYỀN:\n").append(roleRestrictionNote).append("\n\n");
+                }
+                if (!publicContext.isBlank()) {
+                    ragContext.append("### TRI THỨC MẶC ĐỊNH (CONTEXT AI PUBLIC DO ADMIN CẤU HÌNH):\n")
+                            .append(publicContext)
+                            .append("\n\n");
+                }
                 if (payload.get("context_chunks") instanceof List<?> chunks && !chunks.isEmpty()) {
                     ragContext.append("### TÀI LIỆU LIÊN QUAN:\n");
                     for (Object c : chunks) {
@@ -195,7 +225,7 @@ public class GeneralChatAssistantService {
                     FROM knowledge_chunks
                     WHERE repository_id = ? AND embedding IS NOT NULL
                     ORDER BY embedding <=> ?::vector ASC
-                    LIMIT 3
+                    LIMIT 10
                 """;
                 contextChunks.addAll(queryChunks(sql, repositoryId, vectorStr));
             }
@@ -203,14 +233,8 @@ public class GeneralChatAssistantService {
             log.debug("[GeneralChatAssistant] Không thể truy vấn vector similarity: {}", ex.getMessage());
         }
 
-        if (contextChunks.isEmpty()) {
-            try {
-                String kw = "%" + message.replaceAll("\\s+", "%") + "%";
-                String sql = "SELECT source_path, content FROM knowledge_chunks WHERE repository_id = ? AND content ILIKE ? LIMIT 3";
-                contextChunks.addAll(queryChunks(sql, repositoryId, kw));
-            } catch (Exception ex) {
-                log.debug("[GeneralChatAssistant] Bỏ qua fallback FTS cho knowledge_chunks: {}", ex.getMessage());
-            }
+        if (contextChunks.size() < 5) {
+            fetchKeywordOrRepoChunks(contextChunks, repositoryId, null, null, message);
         }
 
         try {
@@ -244,7 +268,7 @@ public class GeneralChatAssistantService {
                     FROM knowledge_chunks
                     WHERE document_id = ? AND embedding IS NOT NULL
                     ORDER BY embedding <=> ?::vector ASC
-                    LIMIT 3
+                    LIMIT 10
                 """;
                 contextChunks.addAll(queryChunks(sql, docId, vectorStr));
             }
@@ -252,14 +276,8 @@ public class GeneralChatAssistantService {
             log.debug("[GeneralChatAssistant] Không thể truy vấn vector similarity theo docId: {}", ex.getMessage());
         }
 
-        if (contextChunks.isEmpty()) {
-            try {
-                String kw = "%" + message.replaceAll("\\s+", "%") + "%";
-                String sql = "SELECT source_path, content FROM knowledge_chunks WHERE document_id = ? AND content ILIKE ? LIMIT 3";
-                contextChunks.addAll(queryChunks(sql, docId, kw));
-            } catch (Exception ex) {
-                log.debug("[GeneralChatAssistant] Bỏ qua fallback FTS theo docId: {}", ex.getMessage());
-            }
+        if (contextChunks.size() < 5) {
+            fetchKeywordOrRepoChunks(contextChunks, null, docId, null, message);
         }
 
         attachContext(payload, contextChunks, Collections.emptyList());
@@ -282,7 +300,7 @@ public class GeneralChatAssistantService {
                     JOIN repositories r ON r.repository_id = kc.repository_id
                     WHERE r.workspace_id = ? AND kc.embedding IS NOT NULL
                     ORDER BY kc.embedding <=> ?::vector ASC
-                    LIMIT 3
+                    LIMIT 10
                 """;
                 contextChunks.addAll(queryChunks(sql, workspaceId, vectorStr));
             }
@@ -290,20 +308,8 @@ public class GeneralChatAssistantService {
             log.debug("[GeneralChatAssistant] Không thể truy vấn vector similarity theo workspace: {}", ex.getMessage());
         }
 
-        if (contextChunks.isEmpty()) {
-            try {
-                String kw = "%" + message.replaceAll("\\s+", "%") + "%";
-                String sql = """
-                    SELECT kc.source_path, kc.content
-                    FROM knowledge_chunks kc
-                    JOIN repositories r ON r.repository_id = kc.repository_id
-                    WHERE r.workspace_id = ? AND kc.content ILIKE ?
-                    LIMIT 3
-                """;
-                contextChunks.addAll(queryChunks(sql, workspaceId, kw));
-            } catch (Exception ex) {
-                log.debug("[GeneralChatAssistant] Bỏ qua fallback FTS theo workspace: {}", ex.getMessage());
-            }
+        if (contextChunks.size() < 5) {
+            fetchKeywordOrRepoChunks(contextChunks, null, null, workspaceId, message);
         }
 
         try {
@@ -325,33 +331,104 @@ public class GeneralChatAssistantService {
 
     @SuppressWarnings("unchecked")
     private String fetchQueryEmbedding(String message, Long workspaceId, boolean explicitWorkspace) {
-        if (restClient == null) {
-            return null;
-        }
-        try {
-            Map<String, Object> embReq = new HashMap<>();
-            embReq.put("text", message);
-            if (aiRuntimeConfigService != null) {
-                if (explicitWorkspace) {
-                    AiRuntimeConfigService.applySettingsToPayload(
-                            embReq, aiRuntimeConfigService.getRawSettingsForWorkspace(workspaceId));
-                } else {
-                    aiRuntimeConfigService.applyRuntimeSettings(embReq);
+        if (restClient != null) {
+            try {
+                Map<String, Object> embReq = new HashMap<>();
+                embReq.put("text", message);
+                if (aiRuntimeConfigService != null) {
+                    if (explicitWorkspace) {
+                        AiRuntimeConfigService.applySettingsToPayload(
+                                embReq, aiRuntimeConfigService.getRawSettingsForWorkspace(workspaceId));
+                    } else {
+                        aiRuntimeConfigService.applyRuntimeSettings(embReq);
+                    }
                 }
+                Map<String, Object> embResp = restClient.post()
+                        .uri("/v1/embeddings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(embReq)
+                        .retrieve()
+                        .body(Map.class);
+                if (embResp != null && embResp.get("embedding") instanceof List<?> list) {
+                    return formatVector(list);
+                }
+            } catch (Exception ex) {
+                log.debug("[GeneralChatAssistant] AI Engine embedding không khả dụng, thử Gemini trực tiếp: {}", ex.getMessage());
             }
-            Map<String, Object> embResp = restClient.post()
-                    .uri("/v1/embeddings")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(embReq)
-                    .retrieve()
-                    .body(Map.class);
-            if (embResp != null && embResp.get("embedding") instanceof List<?> list) {
-                return formatVector(list);
-            }
-        } catch (Exception ex) {
-            log.debug("[GeneralChatAssistant] Không thể tạo vector embedding cho câu hỏi: {}", ex.getMessage());
+        }
+        if (geminiDirectClient != null) {
+            return geminiDirectClient.embedText(message, explicitWorkspace ? workspaceId : null)
+                    .map(this::formatVector)
+                    .orElse(null);
         }
         return null;
+    }
+
+    private void fetchKeywordOrRepoChunks(
+            List<Map<String, Object>> target,
+            Long repositoryId,
+            Long docId,
+            Long workspaceId,
+            String message) {
+        if (jdbcTemplate == null) return;
+        Set<String> seenContents = target.stream()
+                .map(m -> String.valueOf(m.getOrDefault("content", "")))
+                .collect(Collectors.toSet());
+        try {
+            // 1. Quét Full-Text Search trên toàn bộ chunks của phạm vi đã chọn
+            String scopeWhere;
+            Object scopeParam;
+            if (repositoryId != null) {
+                scopeWhere = "kc.repository_id = ?";
+                scopeParam = repositoryId;
+            } else if (docId != null) {
+                scopeWhere = "kc.document_id = ?";
+                scopeParam = docId;
+            } else if (workspaceId != null) {
+                scopeWhere = "r.workspace_id = ?";
+                scopeParam = workspaceId;
+            } else {
+                return;
+            }
+
+            String ftsSql = """
+                SELECT kc.source_path, kc.content
+                FROM knowledge_chunks kc
+                JOIN repositories r ON r.repository_id = kc.repository_id
+                WHERE """ + scopeWhere + """
+                  AND to_tsvector('simple', COALESCE(kc.content, '')) @@ plainto_tsquery('simple', ?)
+                ORDER BY ts_rank_cd(to_tsvector('simple', COALESCE(kc.content, '')), plainto_tsquery('simple', ?)) DESC, kc.chunk_id ASC
+                LIMIT 10
+            """;
+            for (Map<String, Object> row : queryChunks(ftsSql, scopeParam, message, message)) {
+                String c = String.valueOf(row.getOrDefault("content", ""));
+                if (seenContents.add(c)) {
+                    target.add(row);
+                }
+                if (target.size() >= 10) return;
+            }
+
+            // 2. Nếu câu hỏi tổng quát (hoặc ít từ khóa khớp), lấy thêm tối đa 10 chunk đại diện của kho để AI đọc trọn ngữ cảnh
+            if (target.size() < 5) {
+                String fallbackSql = """
+                    SELECT kc.source_path, kc.content
+                    FROM knowledge_chunks kc
+                    JOIN repositories r ON r.repository_id = kc.repository_id
+                    WHERE """ + scopeWhere + """
+                    ORDER BY kc.chunk_id ASC
+                    LIMIT 10
+                """;
+                for (Map<String, Object> row : queryChunks(fallbackSql, scopeParam)) {
+                    String c = String.valueOf(row.getOrDefault("content", ""));
+                    if (seenContents.add(c)) {
+                        target.add(row);
+                    }
+                    if (target.size() >= 10) return;
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("[GeneralChatAssistant] Lỗi fetchKeywordOrRepoChunks: {}", ex.getMessage());
+        }
     }
 
     private List<Map<String, Object>> queryChunks(String sql, Object... args) {
@@ -390,6 +467,20 @@ public class GeneralChatAssistantService {
     private String firstToken(String message) {
         String[] tokens = message.split("\\s+");
         return tokens.length > 0 ? tokens[0] : message;
+    }
+
+    private String loadPublicContext() {
+        if (jdbcTemplate == null) {
+            return "";
+        }
+        try {
+            String val = jdbcTemplate.queryForObject(
+                    "SELECT setting_value ->> 'content' FROM admin_settings WHERE setting_key = 'context_ai_public'",
+                    String.class);
+            return val != null ? val.trim() : "";
+        } catch (Exception ex) {
+            return "";
+        }
     }
 
     private String formatVector(List<?> list) {

@@ -170,4 +170,15 @@ public interface DocumentServicePort {
      */
     com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem createKnowledgeChunk(
             Long repoId, Long docId, String sourcePath, String content);
+
+    /**
+     * Cập nhật nội dung/nguồn của một khối tri thức và tự động tạo lại vector embedding.
+     */
+    com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem updateKnowledgeChunk(
+            Long chunkId, String sourcePath, String content);
+
+    /**
+     * Xóa một khối tri thức khỏi bảng knowledge_chunks.
+     */
+    void deleteKnowledgeChunk(Long chunkId);
 }
