@@ -94,6 +94,25 @@ public class GeneralChatAssistantService {
         String roleRestrictionNote = payload.get("role_restriction_note") != null
                 ? String.valueOf(payload.get("role_restriction_note")).trim()
                 : "";
+        String selectedRepoNote = payload.get("selected_repo_note") != null
+                ? String.valueOf(payload.get("selected_repo_note")).trim()
+                : "";
+        if (!selectedRepoNote.isBlank()) {
+            List<Map<String, Object>> withRepoHeader = new ArrayList<>();
+            withRepoHeader.add(Map.of(
+                    "source_path", "Kho lưu trữ đang chọn",
+                    "content", selectedRepoNote
+            ));
+            if (payload.get("context_chunks") instanceof List<?> existing) {
+                for (Object item : existing) {
+                    if (item instanceof Map<?, ?> m) {
+                        withRepoHeader.add((Map<String, Object>) m);
+                    }
+                }
+            }
+            payload.put("context_chunks", withRepoHeader);
+            payload.put("contextChunks", withRepoHeader);
+        }
         if (!publicContext.isBlank()) {
             payload.put("public_context", publicContext);
             List<Map<String, Object>> mergedChunks = new ArrayList<>();
@@ -136,6 +155,9 @@ public class GeneralChatAssistantService {
                 StringBuilder ragContext = new StringBuilder();
                 if (!roleRestrictionNote.isBlank()) {
                     ragContext.append("### QUY TẮC PHÂN QUYỀN:\n").append(roleRestrictionNote).append("\n\n");
+                }
+                if (!selectedRepoNote.isBlank()) {
+                    ragContext.append("### KHO LƯU TRỮ ĐÃ CHỌN:\n").append(selectedRepoNote).append("\n\n");
                 }
                 if (!publicContext.isBlank()) {
                     ragContext.append("### TRI THỨC MẶC ĐỊNH (CONTEXT AI PUBLIC DO ADMIN CẤU HÌNH):\n")
@@ -243,11 +265,42 @@ public class GeneralChatAssistantService {
                 SELECT file_path, signature, doc_status
                 FROM code_entities
                 WHERE repository_id = ? AND (signature ILIKE ? OR class_name ILIKE ? OR method_name ILIKE ?)
-                LIMIT 3
+                LIMIT 10
             """;
             codeEntities.addAll(queryCodeEntities(sql, repositoryId, tokenPattern, tokenPattern, tokenPattern));
+            if (codeEntities.isEmpty()) {
+                codeEntities.addAll(queryCodeEntities(
+                        "SELECT file_path, signature, doc_status FROM code_entities WHERE repository_id = ? ORDER BY entity_id ASC LIMIT 10",
+                        repositoryId));
+            }
         } catch (Exception ex) {
             log.debug("[GeneralChatAssistant] Không thể truy vấn code_entities: {}", ex.getMessage());
+        }
+
+        try {
+            Map<String, Object> repoRow = jdbcTemplate.queryForMap(
+                    "SELECT repo_name, repo_full_name, default_branch FROM repositories WHERE repository_id = ?",
+                    repositoryId);
+            String fullName = repoRow.get("repo_full_name") != null
+                    ? String.valueOf(repoRow.get("repo_full_name"))
+                    : String.valueOf(repoRow.getOrDefault("repo_name", "Repo #" + repositoryId));
+            String branch = repoRow.get("default_branch") != null ? String.valueOf(repoRow.get("default_branch")) : "main";
+
+            List<String> docSummaries = jdbcTemplate.query(
+                    "SELECT title, target_path, status FROM documents WHERE repo_id = ? ORDER BY updated_at DESC LIMIT 10",
+                    (rs, rowNum) -> rs.getString("title") + " (" + rs.getString("target_path") + ", " + rs.getString("status") + ")",
+                    repositoryId);
+
+            StringBuilder note = new StringBuilder();
+            note.append("Người dùng ĐÃ CHỌN sẵn kho lưu trữ `").append(fullName).append("` (nhánh `").append(branch).append("`). ")
+                .append("Hãy trả lời trực tiếp dựa trên dữ liệu tài liệu, chunks và thực thể mã nguồn dưới đây; ")
+                .append("TUYỆT ĐỐI KHÔNG yêu cầu người dùng cung cấp lại đường dẫn (link) GitHub hay tải file lên.");
+            if (!docSummaries.isEmpty()) {
+                note.append("\nDanh sách tài liệu trong kho: ").append(String.join("; ", docSummaries));
+            }
+            payload.put("selected_repo_note", note.toString());
+        } catch (Exception ex) {
+            log.debug("[GeneralChatAssistant] Không thể đọc metadata repo #{}: {}", repositoryId, ex.getMessage());
         }
 
         attachContext(payload, contextChunks, codeEntities);
