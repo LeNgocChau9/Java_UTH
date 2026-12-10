@@ -231,13 +231,16 @@ export default function LivingDocsYouMindLandingPage() {
     setAskAiLoading(true);
 
     try {
-      const res = await aiChatService.sendMessage(q, askAiMessages);
-      if (typeof res.remainingQuestions === "number") {
-        setAnonRemaining(res.remainingQuestions);
-        try {
-          window.localStorage.setItem("livingdocs_landing_ai_remaining", String(res.remainingQuestions));
-        } catch {}
-      }
+      const res = await aiChatService.sendLandingMessage(q);
+      const nextRemaining =
+        typeof res.remainingQuestions === "number"
+          ? res.remainingQuestions
+          : Math.max(0, anonRemaining - 1);
+      setAnonRemaining(nextRemaining);
+      try {
+        window.localStorage.setItem("livingdocs_landing_ai_remaining", String(nextRemaining));
+      } catch {}
+
       const nowTime = new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -253,7 +256,7 @@ export default function LivingDocsYouMindLandingPage() {
           timestamp: nowTime,
         },
       ];
-      if (res.remainingQuestions === 0) {
+      if (nextRemaining === 0) {
         nextMsgs.push({
           id: "limit-notice-" + (Date.now() + 1),
           role: "assistant",

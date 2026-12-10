@@ -192,8 +192,10 @@ public class AiChatController {
                 ? generalChatAssistantService
                 : new GeneralChatAssistantService(restClient, jdbcTemplate, aiRuntimeConfigService, geminiDirectClient);
 
-        // Khách ngoài Landing Page (chưa đăng nhập): chặn theo IP/Proxy/Cookie tối đa 3 câu & chỉ trả lời theo Context AI Public
-        if (!isAuthenticated) {
+        // Khách ngoài Landing Page (chưa đăng nhập hoặc gửi từ chế độ landingPublicMode):
+        // chặn theo IP/Proxy/Cookie tối đa 3 câu & chỉ trả lời theo Context AI Public
+        boolean landingPublicMode = Boolean.TRUE.equals(payload.get("landingPublicMode"));
+        if (!isAuthenticated || landingPublicMode) {
             if (publicChatGuardService != null) {
                 PublicChatGuardService.GuardResult guard = publicChatGuardService.checkAndConsume(httpRequest, httpResponse);
                 if (!guard.allowed()) {

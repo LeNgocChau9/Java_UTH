@@ -92,6 +92,22 @@ export const aiChatService = {
     return res.data;
   },
 
+  async sendLandingMessage(message: string): Promise<ChatResponseDto> {
+    const res = await fetch("/api/v1/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ message, landingPublicMode: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: any = new Error(data?.message || "Rate limit exceeded");
+      err.response = { status: res.status, data };
+      throw err;
+    }
+    return data as ChatResponseDto;
+  },
+
   async enqueueMessage(
     payload: ChatMessageEnqueueRequest
   ): Promise<ChatEnqueueResponse> {
