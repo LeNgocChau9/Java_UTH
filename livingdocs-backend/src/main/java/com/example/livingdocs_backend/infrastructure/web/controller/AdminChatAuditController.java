@@ -5,6 +5,7 @@ import com.example.livingdocs_backend.application.service.NotificationService;
 import com.example.livingdocs_backend.domain.model.AuditAction;
 import com.example.livingdocs_backend.infrastructure.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import java.sql.Timestamp;
 import java.util.*;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/v1/admin/ai-chat-logs")
 @RequiredArgsConstructor
@@ -179,56 +181,90 @@ public class AdminChatAuditController {
     public ResponseEntity<List<Map<String, Object>>> getTokenStats() {
         String sql = """
             SELECT
-                agg.user_id,
+                m.user_id,
+                m.role,
+                m.content,
+                m.query_mode,
+                m.token_count,
+                m.is_violation,
+                m.created_at,
                 u.email AS user_email,
                 u.full_name AS user_name,
                 COALESCE(r.role_name, 'GUEST') AS user_role,
-                COALESCE(u.ai_blocked, FALSE) AS ai_blocked,
-                agg.message_count,
-                agg.prompt_tokens,
-                agg.completion_tokens,
-                agg.total_tokens,
-                agg.violation_count,
-                agg.last_active_at
-            FROM (
-                SELECT
-                    m.user_id,
-                    COUNT(*) AS message_count,
-                    COALESCE(SUM(CASE WHEN m.role = 'USER' THEN """ + TOKEN_EXPR_SQL + """
-                        ELSE 0 END), 0) AS prompt_tokens,
-                    COALESCE(SUM(CASE WHEN m.role <> 'USER' THEN """ + TOKEN_EXPR_SQL + """
-                        ELSE 0 END), 0) AS completion_tokens,
-                    COALESCE(SUM(""" + TOKEN_EXPR_SQL + """
-                        ), 0) AS total_tokens,
-                    COALESCE(SUM(CASE WHEN """ + VIOLATION_SQL_PREDICATE + """
-                        THEN 1 ELSE 0 END), 0) AS violation_count,
-                    MAX(m.created_at) AS last_active_at
-                FROM chat_messages m
-                GROUP BY m.user_id
-            ) agg
-            LEFT JOIN users u ON u.user_id = agg.user_id
+                COALESCE(u.ai_blocked, FALSE) AS ai_blocked
+            FROM chat_messages m
+            LEFT JOIN users u ON u.user_id = m.user_id
             LEFT JOIN roles r ON r.role_id = u.role_id
-            ORDER BY agg.total_tokens DESC, agg.message_count DESC
         """;
 
-        List<Map<String, Object>> rows = jdbcTemplate.query(sql, (rs, rowNum) -> {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("userId", rs.getObject("user_id") != null ? rs.getLong("user_id") : null);
-            item.put("userEmail", rs.getString("user_email"));
-            item.put("userName", rs.getString("user_name"));
-            item.put("userRole", rs.getString("user_role"));
-            item.put("aiBlocked", rs.getBoolean("ai_blocked"));
-            item.put("messageCount", rs.getInt("message_count"));
-            item.put("promptTokens", rs.getLong("prompt_tokens"));
-            item.put("completionTokens", rs.getLong("completion_tokens"));
-            item.put("totalTokens", rs.getLong("total_tokens"));
-            item.put("violationCount", rs.getInt("violation_count"));
-            Timestamp lastActive = rs.getTimestamp("last_active_at");
-            item.put("lastActiveAt", lastActive != null ? lastActive.toInstant().toString() : null);
-            return item;
-        });
+        Map<Long, Map<String, Object>> grouped = new LinkedHashMap<>();
+        try {
+            jdbcTemplate.query(sql, rs -> {
+                Long userId = rs.getObject("user_id") != null ? rs.getLong("user_id") : null;
+                Long key = userId != null ? userId : -1L;
 
-        return ResponseEntity.ok(rows);
+                String role = rs.getString("role");
+                String content = rs.getString("content");
+                String queryMode = rs.getString("query_mode");
+                int storedTokens = rs.getInt("token_count");
+                boolean explicitViolation = rs.getBoolean("is_violation");
+                Timestamp created = rs.getTimestamp("created_at");
+
+                int tokens = storedTokens > 0
+                        ? storedTokens
+                        : Math.max(1, (int) Math.ceil((content != null ? content.length() : 0) / 3.5));
+
+                String lowerContent = content != null ? content.toLowerCase(Locale.ROOT) : "";
+                boolean isViolation = explicitViolation
+                        || "ROLE_RESTRICTED".equalsIgnoreCase(queryMode)
+                        || ("USER".equalsIgnoreCase(role) && content != null && content.length() > 5000)
+                        || ("ASSISTANT".equalsIgnoreCase(role) && (
+                                lowerContent.contains("không có quyền truy vấn")
+                             || lowerContent.contains("chỉ trả lời những gì liên quan")));
+
+                Map<String, Object> acc = grouped.get(key);
+                if (acc == null) {
+                    acc = new LinkedHashMap<>();
+                    acc.put("userId", userId);
+                    acc.put("userEmail", rs.getString("user_email"));
+                    acc.put("userName", rs.getString("user_name"));
+                    acc.put("userRole", rs.getString("user_role"));
+                    acc.put("aiBlocked", rs.getBoolean("ai_blocked"));
+                    acc.put("messageCount", 0);
+                    acc.put("promptTokens", 0L);
+                    acc.put("completionTokens", 0L);
+                    acc.put("totalTokens", 0L);
+                    acc.put("violationCount", 0);
+                    acc.put("lastActiveAt", null);
+                    grouped.put(key, acc);
+                }
+
+                acc.put("messageCount", ((Integer) acc.get("messageCount")) + 1);
+                if ("USER".equalsIgnoreCase(role)) {
+                    acc.put("promptTokens", ((Long) acc.get("promptTokens")) + tokens);
+                } else {
+                    acc.put("completionTokens", ((Long) acc.get("completionTokens")) + tokens);
+                }
+                acc.put("totalTokens", ((Long) acc.get("totalTokens")) + tokens);
+                if (isViolation) {
+                    acc.put("violationCount", ((Integer) acc.get("violationCount")) + 1);
+                }
+                if (created != null) {
+                    String iso = created.toInstant().toString();
+                    String prev = (String) acc.get("lastActiveAt");
+                    if (prev == null || iso.compareTo(prev) > 0) {
+                        acc.put("lastActiveAt", iso);
+                    }
+                }
+            });
+        } catch (Exception ex) {
+            log.error("[AdminChatAudit] Lỗi tải token-stats: {}", ex.getMessage(), ex);
+            throw ex;
+        }
+
+        List<Map<String, Object>> result = new ArrayList<>(grouped.values());
+        result.sort((a, b) -> Long.compare((Long) b.get("totalTokens"), (Long) a.get("totalTokens")));
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping("/users/{userId}/warn")
