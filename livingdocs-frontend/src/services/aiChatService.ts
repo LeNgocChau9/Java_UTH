@@ -35,6 +35,15 @@ export interface ChatMessageEnqueueRequest {
   conversationId?: number | null;
   repositoryId?: number | null;
   docId?: number | null;
+  newConversation?: boolean;
+}
+
+export interface UserChatConversationSummary {
+  conversationId: number;
+  title: string | null;
+  repositoryId: number | null;
+  messageCount: number;
+  updatedAt: string | null;
 }
 
 export interface ChatEnqueueResponse {
@@ -118,8 +127,16 @@ export const aiChatService = {
         conversationId: payload.conversationId ?? undefined,
         repositoryId: payload.repositoryId ?? undefined,
         docId: payload.docId ?? undefined,
+        newConversation: payload.newConversation ?? undefined,
       }
     );
+    return res.data;
+  },
+
+  async listConversations(repositoryId?: number | null): Promise<UserChatConversationSummary[]> {
+    const res = await apiClient.get<UserChatConversationSummary[]>("/api/v1/ai/chat/conversations", {
+      params: repositoryId != null ? { repositoryId } : undefined,
+    });
     return res.data;
   },
 

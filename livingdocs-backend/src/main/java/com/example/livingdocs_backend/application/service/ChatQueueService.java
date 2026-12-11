@@ -176,6 +176,17 @@ public class ChatQueueService {
                                               Long docId,
                                               String rawMessage,
                                               String clientIp) {
+        return enqueueMessage(userId, workspaceId, conversationId, repositoryId, docId, rawMessage, clientIp, false);
+    }
+
+    public ChatEnqueueResponse enqueueMessage(Long userId,
+                                              Long workspaceId,
+                                              Long conversationId,
+                                              Long repositoryId,
+                                              Long docId,
+                                              String rawMessage,
+                                              String clientIp,
+                                              boolean forceNew) {
         if (userId == null) {
             throw AuthenticationException.unauthorized("Vui lòng đăng nhập để gửi tin nhắn.");
         }
@@ -188,7 +199,7 @@ public class ChatQueueService {
         }
 
         return transactionTemplate.execute(status -> {
-            ResolvedConversation resolved = resolveOrCreateConversation(userId, workspaceId, conversationId, repositoryId, trimmed, clientIp);
+            ResolvedConversation resolved = resolveOrCreateConversation(userId, workspaceId, conversationId, repositoryId, trimmed, clientIp, forceNew);
             Long targetConversationId = resolved.conversationId();
             Long effectiveRepositoryId = resolved.repositoryId();
 
@@ -247,7 +258,7 @@ public class ChatQueueService {
 
         if (conversationId != null) {
             List<Map<String, Object>> convRows = jdbcTemplate.query(
-                    "SELECT conversation_id, user_id, repository_id FROM chat_conversations WHERE conversation_id = ?",
+                    "SELECT conversation_id, user_id, repository_id FROM chat_conversations WHERE conversation_id = ? AND COALESCE(user_deleted, FALSE) = FALSE",
                     (rs, rowNum) -> {
                         Map<String, Object> m = new HashMap<>();
                         m.put("conversation_id", rs.getLong("conversation_id"));
@@ -279,7 +290,7 @@ public class ChatQueueService {
                         """
                             SELECT conversation_id, repository_id
                             FROM chat_conversations
-                            WHERE user_id = ? AND repository_id = ?
+                            WHERE user_id = ? AND repository_id = ? AND COALESCE(user_deleted, FALSE) = FALSE
                             ORDER BY updated_at DESC, conversation_id DESC
                             LIMIT 1
                         """,
@@ -296,7 +307,7 @@ public class ChatQueueService {
                         """
                             SELECT conversation_id, repository_id
                             FROM chat_conversations
-                            WHERE user_id = ?
+                            WHERE user_id = ? AND COALESCE(user_deleted, FALSE) = FALSE
                             ORDER BY updated_at DESC, conversation_id DESC
                             LIMIT 1
                         """,
@@ -352,6 +363,43 @@ public class ChatQueueService {
         );
     }
 
+    public List<Map<String, Object>> listUserConversations(Long userId, Long repositoryId) {
+        if (userId == null) {
+            throw AuthenticationException.unauthorized("Vui lòng đăng nhập để xem danh sách cuộc trò chuyện.");
+        }
+        String sql = repositoryId != null
+                ? """
+                    SELECT c.conversation_id, c.title, c.repository_id, c.updated_at,
+                           (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.conversation_id) AS message_count
+                    FROM chat_conversations c
+                    WHERE c.user_id = ? AND c.repository_id = ? AND COALESCE(c.user_deleted, FALSE) = FALSE
+                    ORDER BY c.updated_at DESC, c.conversation_id DESC
+                    LIMIT 30
+                """
+                : """
+                    SELECT c.conversation_id, c.title, c.repository_id, c.updated_at,
+                           (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.conversation_id) AS message_count
+                    FROM chat_conversations c
+                    WHERE c.user_id = ? AND COALESCE(c.user_deleted, FALSE) = FALSE
+                    ORDER BY c.updated_at DESC, c.conversation_id DESC
+                    LIMIT 30
+                """;
+        return repositoryId != null
+                ? jdbcTemplate.query(sql, (rs, rowNum) -> mapConversationSummary(rs), userId, repositoryId)
+                : jdbcTemplate.query(sql, (rs, rowNum) -> mapConversationSummary(rs), userId);
+    }
+
+    private Map<String, Object> mapConversationSummary(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("conversationId", rs.getLong("conversation_id"));
+        item.put("title", rs.getString("title"));
+        item.put("repositoryId", rs.getObject("repository_id") != null ? rs.getLong("repository_id") : null);
+        item.put("messageCount", rs.getInt("message_count"));
+        java.sql.Timestamp updated = rs.getTimestamp("updated_at");
+        item.put("updatedAt", formatTimestamp(updated));
+        return item;
+    }
+
     public int clearHistory(Long userId, Long conversationId) {
         if (userId == null) {
             throw AuthenticationException.unauthorized("Vui lòng đăng nhập để xóa lịch sử trò chuyện.");
@@ -368,13 +416,14 @@ public class ChatQueueService {
                         "Bạn không có quyền xóa cuộc trò chuyện của người dùng khác."
                 );
             }
+            // Soft-delete ở phía người dùng: Admin vẫn xem được toàn bộ lịch sử & token trong Nhật ký chat AI
             return jdbcTemplate.update(
-                    "DELETE FROM chat_conversations WHERE conversation_id = ? AND user_id = ?",
+                    "UPDATE chat_conversations SET user_deleted = TRUE WHERE conversation_id = ? AND user_id = ?",
                     conversationId,
                     userId
             );
         }
-        return jdbcTemplate.update("DELETE FROM chat_conversations WHERE user_id = ?", userId);
+        return jdbcTemplate.update("UPDATE chat_conversations SET user_deleted = TRUE WHERE user_id = ?", userId);
     }
 
     public List<StaleFailureOutcome> recoverExpiredStaleLocks(int staleLockSeconds) {
@@ -658,10 +707,11 @@ public class ChatQueueService {
                                                              Long conversationId,
                                                              Long repositoryId,
                                                              String firstMessage,
-                                                             String clientIp) {
+                                                             String clientIp,
+                                                             boolean forceNew) {
         if (conversationId != null) {
             List<Map<String, Object>> convRows = jdbcTemplate.query(
-                    "SELECT conversation_id, user_id, repository_id FROM chat_conversations WHERE conversation_id = ?",
+                    "SELECT conversation_id, user_id, repository_id FROM chat_conversations WHERE conversation_id = ? AND COALESCE(user_deleted, FALSE) = FALSE",
                     (rs, rowNum) -> {
                         Map<String, Object> m = new HashMap<>();
                         m.put("conversation_id", rs.getLong("conversation_id"));
@@ -700,12 +750,12 @@ public class ChatQueueService {
             return new ResolvedConversation(conversationId, repositoryId != null ? repositoryId : existingRepoId);
         }
 
-        List<Long> existing = repositoryId != null
+        List<Long> existing = forceNew ? List.of() : (repositoryId != null
                 ? jdbcTemplate.query(
                     """
                         SELECT conversation_id
                         FROM chat_conversations
-                        WHERE user_id = ? AND repository_id = ?
+                        WHERE user_id = ? AND repository_id = ? AND COALESCE(user_deleted, FALSE) = FALSE
                         ORDER BY updated_at DESC, conversation_id DESC
                         LIMIT 1
                     """,
@@ -717,13 +767,13 @@ public class ChatQueueService {
                     """
                         SELECT conversation_id
                         FROM chat_conversations
-                        WHERE user_id = ? AND repository_id IS NULL
+                        WHERE user_id = ? AND repository_id IS NULL AND COALESCE(user_deleted, FALSE) = FALSE
                         ORDER BY updated_at DESC, conversation_id DESC
                         LIMIT 1
                     """,
                     (rs, rowNum) -> rs.getLong("conversation_id"),
                     userId
-                );
+                ));
 
         if (!existing.isEmpty()) {
             Long foundId = existing.get(0);

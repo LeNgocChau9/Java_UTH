@@ -127,9 +127,22 @@ public class AiChatController {
                 request.repositoryId(),
                 request.docId(),
                 trimmed,
-                extractClientIp(httpRequest)
+                extractClientIp(httpRequest),
+                Boolean.TRUE.equals(request.newConversation())
         );
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
+    }
+
+    @GetMapping("/chat/conversations")
+    public ResponseEntity<List<Map<String, Object>>> listUserConversations(
+            @RequestParam(required = false) Long repositoryId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        UserPrincipal actor = requireAuthenticatedPrincipal(principal);
+        if (repositoryId != null && tenantAccessService != null) {
+            tenantAccessService.requireRepositoryAccess(repositoryId);
+        }
+        return ResponseEntity.ok(chatQueueService.listUserConversations(actor.getUserId(), repositoryId));
     }
 
     @GetMapping("/chat/history")

@@ -423,6 +423,7 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_warned_at TIMESTAMP WITH TIME ZONE");
         execQuietly("ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS client_ip VARCHAR(100)");
         execQuietly("ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS source VARCHAR(40) NOT NULL DEFAULT 'ZAZA_CHAT'");
+        execQuietly("ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS user_deleted BOOLEAN NOT NULL DEFAULT FALSE");
         execQuietly("ALTER TABLE chat_conversations ALTER COLUMN user_id DROP NOT NULL");
         execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS client_ip VARCHAR(100)");
         execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS token_count INTEGER NOT NULL DEFAULT 0");

@@ -4,6 +4,10 @@ public record ChatMessageEnqueueRequest(
         String message,
         Long conversationId,
         Long repositoryId,
-        Long docId
+        Long docId,
+        Boolean newConversation
 ) {
+    public ChatMessageEnqueueRequest(String message, Long conversationId, Long repositoryId, Long docId) {
+        this(message, conversationId, repositoryId, docId, false);
+    }
 }

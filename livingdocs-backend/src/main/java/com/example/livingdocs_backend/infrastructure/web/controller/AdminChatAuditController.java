@@ -179,26 +179,36 @@ public class AdminChatAuditController {
     public ResponseEntity<List<Map<String, Object>>> getTokenStats() {
         String sql = """
             SELECT
-                m.user_id,
+                agg.user_id,
                 u.email AS user_email,
                 u.full_name AS user_name,
                 COALESCE(r.role_name, 'GUEST') AS user_role,
                 COALESCE(u.ai_blocked, FALSE) AS ai_blocked,
-                COUNT(*) AS message_count,
-                COALESCE(SUM(CASE WHEN m.role = 'USER' THEN """ + TOKEN_EXPR_SQL + """
-                    ELSE 0 END), 0) AS prompt_tokens,
-                COALESCE(SUM(CASE WHEN m.role <> 'USER' THEN """ + TOKEN_EXPR_SQL + """
-                    ELSE 0 END), 0) AS completion_tokens,
-                COALESCE(SUM(""" + TOKEN_EXPR_SQL + """
-                    ), 0) AS total_tokens,
-                COALESCE(SUM(CASE WHEN """ + VIOLATION_SQL_PREDICATE + """
-                    THEN 1 ELSE 0 END), 0) AS violation_count,
-                MAX(m.created_at) AS last_active_at
-            FROM chat_messages m
-            LEFT JOIN users u ON u.user_id = m.user_id
+                agg.message_count,
+                agg.prompt_tokens,
+                agg.completion_tokens,
+                agg.total_tokens,
+                agg.violation_count,
+                agg.last_active_at
+            FROM (
+                SELECT
+                    m.user_id,
+                    COUNT(*) AS message_count,
+                    COALESCE(SUM(CASE WHEN m.role = 'USER' THEN """ + TOKEN_EXPR_SQL + """
+                        ELSE 0 END), 0) AS prompt_tokens,
+                    COALESCE(SUM(CASE WHEN m.role <> 'USER' THEN """ + TOKEN_EXPR_SQL + """
+                        ELSE 0 END), 0) AS completion_tokens,
+                    COALESCE(SUM(""" + TOKEN_EXPR_SQL + """
+                        ), 0) AS total_tokens,
+                    COALESCE(SUM(CASE WHEN """ + VIOLATION_SQL_PREDICATE + """
+                        THEN 1 ELSE 0 END), 0) AS violation_count,
+                    MAX(m.created_at) AS last_active_at
+                FROM chat_messages m
+                GROUP BY m.user_id
+            ) agg
+            LEFT JOIN users u ON u.user_id = agg.user_id
             LEFT JOIN roles r ON r.role_id = u.role_id
-            GROUP BY m.user_id, u.email, u.full_name, r.role_name, u.ai_blocked
-            ORDER BY total_tokens DESC, message_count DESC
+            ORDER BY agg.total_tokens DESC, agg.message_count DESC
         """;
 
         List<Map<String, Object>> rows = jdbcTemplate.query(sql, (rs, rowNum) -> {

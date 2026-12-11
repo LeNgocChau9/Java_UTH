@@ -16,11 +16,14 @@ import {
   X,
   FileText,
   Check,
+  History,
+  Trash2,
 } from "lucide-react";
 import {
   aiChatService,
   type ChatMessage,
   type PersistedChatMessageDto,
+  type UserChatConversationSummary,
 } from "@/services/aiChatService";
 import { ACCESS_TOKEN_KEY } from "@/services/apiClient";
 import { MarkdownViewer } from "@/components/shared/MarkdownViewer";
@@ -89,6 +92,10 @@ function FloatingChatBotInner() {
   const [voicePulse, setVoicePulse] = useState(false);
   const voicePulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [resolvedAdminActions, setResolvedAdminActions] = useState<Record<string, "CONFIRMED" | "CANCELLED" | "EXECUTING">>({});
+  const [showHistoryPanel, setShowHistoryPanel] = useState(false);
+  const [conversations, setConversations] = useState<UserChatConversationSummary[]>([]);
+  const [loadingConversations, setLoadingConversations] = useState(false);
+  const startNewConversationRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
   const shouldListenRef = useRef(false);
@@ -146,6 +153,9 @@ function FloatingChatBotInner() {
           explicitConversationId !== undefined
             ? explicitConversationId
             : conversationIdRef.current;
+        if (targetConvId == null && startNewConversationRef.current) {
+          return;
+        }
         const res = await aiChatService.getHistory({
           conversationId: targetConvId,
           repositoryId,
@@ -532,8 +542,10 @@ function FloatingChatBotInner() {
         conversationId: conversationIdRef.current,
         repositoryId: activeRepoId,
         docId: activeDocId,
+        newConversation: startNewConversationRef.current && conversationIdRef.current == null,
       });
 
+      startNewConversationRef.current = false;
       if (res.conversationId != null) {
         setConversationId(res.conversationId);
       }
@@ -576,15 +588,45 @@ function FloatingChatBotInner() {
     }
   };
 
-  const handleReset = async () => {
-    try {
-      await aiChatService.clearHistory(conversationIdRef.current);
-    } catch {
-      // Reset local view even if server had no conversation yet
-    }
+  const handleReset = () => {
+    startNewConversationRef.current = true;
+    setShowHistoryPanel(false);
     setConversationId(null);
     setPendingQueueCount(0);
     setMessages([{ ...INITIAL_MESSAGE, timestamp: formatTime() }]);
+  };
+
+  const handleToggleHistory = async () => {
+    const next = !showHistoryPanel;
+    setShowHistoryPanel(next);
+    if (next) {
+      setLoadingConversations(true);
+      try {
+        const list = await aiChatService.listConversations();
+        setConversations(list);
+      } catch {
+        setConversations([]);
+      } finally {
+        setLoadingConversations(false);
+      }
+    }
+  };
+
+  const handleSelectConversation = async (convId: number) => {
+    startNewConversationRef.current = false;
+    setShowHistoryPanel(false);
+    setConversationId(convId);
+    await loadHistory(convId);
+  };
+
+  const handleDeleteConversation = async (convId: number) => {
+    try {
+      await aiChatService.clearHistory(convId);
+      setConversations((prev) => prev.filter((c) => c.conversationId !== convId));
+      if (conversationIdRef.current === convId) {
+        handleReset();
+      }
+    } catch {}
   };
 
   const isProcessing = sending || pendingQueueCount > 0;
@@ -748,8 +790,25 @@ function FloatingChatBotInner() {
               <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <button
                   type="button"
-                  onClick={() => void handleReset()}
-                  title="Làm mới & xóa lịch sử hội thoại"
+                  onClick={() => void handleToggleHistory()}
+                  title="Lịch sử các cuộc trò chuyện"
+                  style={{
+                    border: "none",
+                    background: showHistoryPanel ? "rgba(255, 255, 255, 0.32)" : "rgba(255, 255, 255, 0.15)",
+                    color: "#ffffff",
+                    borderRadius: 6,
+                    padding: 5,
+                    cursor: "pointer",
+                    display: "grid",
+                    placeItems: "center",
+                  }}
+                >
+                  <History size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  title="Tạo cuộc trò chuyện mới"
                   style={{
                     border: "none",
                     background: "rgba(255, 255, 255, 0.15)",
@@ -783,7 +842,116 @@ function FloatingChatBotInner() {
               </div>
             </div>
 
-            {/* Message Area */}
+            {/* History Drawer or Message Area */}
+            {showHistoryPanel ? (
+              <div
+                style={{
+                  flex: 1,
+                  overflowY: "auto",
+                  padding: 14,
+                  backgroundColor: "#f8fafc",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>
+                    Lịch sử trò chuyện ({conversations.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    style={{
+                      border: "none",
+                      background: "#059669",
+                      color: "#ffffff",
+                      borderRadius: 6,
+                      padding: "4px 10px",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    + Phiên mới
+                  </button>
+                </div>
+                {loadingConversations ? (
+                  <div style={{ fontSize: 12, color: "#64748b", textAlign: "center", padding: "24px 0" }}>
+                    Đang tải lịch sử...
+                  </div>
+                ) : conversations.length === 0 ? (
+                  <div style={{ fontSize: 12, color: "#64748b", textAlign: "center", padding: "24px 0" }}>
+                    Chưa có cuộc trò chuyện nào được lưu.
+                  </div>
+                ) : (
+                  conversations.map((c) => {
+                    const isCurrent = c.conversationId === conversationId;
+                    return (
+                      <div
+                        key={c.conversationId}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          padding: "8px 10px",
+                          borderRadius: 10,
+                          border: isCurrent ? "1px solid #059669" : "1px solid #e2e8f0",
+                          backgroundColor: isCurrent ? "#ecfdf5" : "#ffffff",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectConversation(c.conversationId)}
+                          style={{
+                            flex: 1,
+                            textAlign: "left",
+                            border: "none",
+                            background: "transparent",
+                            cursor: "pointer",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 600,
+                              color: "#0f172a",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {c.title || `Phiên #${c.conversationId}`}
+                          </div>
+                          <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>
+                            {c.messageCount} tin nhắn
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteConversation(c.conversationId)}
+                          title="Xóa khỏi danh sách của tôi"
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            color: "#94a3b8",
+                            cursor: "pointer",
+                            padding: 4,
+                            display: "grid",
+                            placeItems: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div
               ref={messagesContainerRef}
               onScroll={handleMessagesScroll}
@@ -1010,6 +1178,7 @@ function FloatingChatBotInner() {
 
               <div ref={messagesEndRef} />
             </div>
+            )}
 
             {/* Input Footer */}
             <div

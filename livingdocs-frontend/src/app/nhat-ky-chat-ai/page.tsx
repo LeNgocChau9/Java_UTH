@@ -81,8 +81,11 @@ export default function AdminAiChatLogsPage() {
       if (statsRes.status === "fulfilled") {
         setTokenStats(statsRes.value);
       }
-      if (sessionRes.status === "rejected" && statsRes.status === "rejected") {
-        setFeedback({ type: "err", text: "Máy chủ đang cập nhật hoặc kết nối gián đoạn. Vui lòng bấm Làm mới sau vài giây." });
+      if (sessionRes.status === "rejected" || statsRes.status === "rejected") {
+        setFeedback({
+          type: "err",
+          text: "Một phần dữ liệu Nhật ký chưa tải được (máy chủ có thể đang cập nhật). Vui lòng bấm Làm mới sau vài giây.",
+        });
       } else {
         setFeedback(null);
       }
