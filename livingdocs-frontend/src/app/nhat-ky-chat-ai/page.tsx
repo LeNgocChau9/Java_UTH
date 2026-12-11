@@ -18,6 +18,7 @@ import {
   Lock,
   MessageSquare,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   Unlock,
@@ -133,6 +134,22 @@ export default function AdminAiChatLogsPage() {
       await loadAll();
     } catch {
       setFeedback({ type: "err", text: "Không thể cập nhật trạng thái khóa AI (không thể tự khóa chính mình)." });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRestoreConversation = async (session: AdminChatSessionLog) => {
+    setSubmitting(true);
+    try {
+      await aiChatService.restoreAdminChatSession(session.conversationId);
+      setFeedback({
+        type: "ok",
+        text: `Đã khôi phục phiên chat #${session.conversationId} cho ${session.userEmail || "người dùng"}.`,
+      });
+      await loadAll();
+    } catch {
+      setFeedback({ type: "err", text: "Không thể khôi phục phiên chat này." });
     } finally {
       setSubmitting(false);
     }
@@ -291,6 +308,11 @@ export default function AdminAiChatLogsPage() {
                               <div className="text-[11px] text-slate-400">
                                 {s.messageCount} tin • {s.totalTokens.toLocaleString("vi-VN")} tok
                               </div>
+                              {s.userDeleted && (
+                                <span className="mt-1 inline-block rounded bg-slate-200 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-slate-700">
+                                  User đã xóa
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 py-3">
                               {s.userId ? (
@@ -354,6 +376,17 @@ export default function AdminAiChatLogsPage() {
                                 >
                                   <Eye size={13} /> Xem chat
                                 </button>
+                                {s.userDeleted && (
+                                  <button
+                                    type="button"
+                                    disabled={submitting}
+                                    onClick={() => void handleRestoreConversation(s)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                                    title="Khôi phục đoạn chat này về lịch sử của người dùng"
+                                  >
+                                    <RotateCcw size={13} /> Khôi phục
+                                  </button>
+                                )}
                                 {s.userId && (
                                   <>
                                     <button

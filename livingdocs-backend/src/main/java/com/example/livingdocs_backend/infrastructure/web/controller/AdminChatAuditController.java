@@ -69,6 +69,7 @@ public class AdminChatAuditController {
                     ORDER BY m.message_id DESC LIMIT 1
                 )) AS client_ip,
                 COALESCE(c.source, 'ZAZA_CHAT') AS source,
+                COALESCE(c.user_deleted, FALSE) AS user_deleted,
                 c.title,
                 c.created_at,
                 c.updated_at,
@@ -106,6 +107,7 @@ public class AdminChatAuditController {
                     item.put("aiWarningMessage", rs.getString("ai_warning_message"));
                     item.put("clientIp", (ip != null && !ip.isBlank()) ? ip : "Chưa ghi nhận");
                     item.put("source", rs.getString("source"));
+                    item.put("userDeleted", rs.getBoolean("user_deleted"));
                     item.put("title", rs.getString("title"));
                     item.put("messageCount", rs.getInt("message_count"));
                     item.put("totalTokens", rs.getLong("total_tokens"));
@@ -265,6 +267,56 @@ public class AdminChatAuditController {
         List<Map<String, Object>> result = new ArrayList<>(grouped.values());
         result.sort((a, b) -> Long.compare((Long) b.get("totalTokens"), (Long) a.get("totalTokens")));
         return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/{conversationId}/restore")
+    public ResponseEntity<Map<String, Object>> restoreConversation(
+            @PathVariable Long conversationId,
+            @AuthenticationPrincipal UserPrincipal actor
+    ) {
+        List<Long> ownerIds = jdbcTemplate.query(
+                "SELECT user_id FROM chat_conversations WHERE conversation_id = ?",
+                (rs, rowNum) -> rs.getObject("user_id") != null ? rs.getLong("user_id") : null,
+                conversationId
+        );
+        if (ownerIds.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        Long ownerId = ownerIds.get(0);
+
+        jdbcTemplate.update(
+                "UPDATE chat_conversations SET user_deleted = FALSE WHERE conversation_id = ?",
+                conversationId
+        );
+
+        if (notificationService != null && ownerId != null) {
+            try {
+                notificationService.createNotification(
+                        ownerId,
+                        null,
+                        "AI_CHAT_RESTORED",
+                        "Đoạn chat AI đã được khôi phục",
+                        "Quản trị viên đã khôi phục lại phiên trò chuyện #" + conversationId + " vào danh sách lịch sử ZAZA AI của bạn.",
+                        "CHAT_CONVERSATION",
+                        conversationId
+                );
+            } catch (Exception ignored) {}
+        }
+
+        if (auditServicePort != null && actor != null) {
+            auditServicePort.recordSecurityAction(
+                    actor.getUserId(),
+                    AuditAction.USER_UPDATED,
+                    "AI_CHAT_CONVERSATION",
+                    String.valueOf(conversationId),
+                    "Admin (" + actor.getEmail() + ") khôi phục phiên chat #" + conversationId
+            );
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "conversationId", conversationId
+        ));
     }
 
     @PostMapping("/users/{userId}/warn")

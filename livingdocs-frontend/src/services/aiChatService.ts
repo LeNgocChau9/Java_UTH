@@ -233,6 +233,13 @@ export const aiChatService = {
     const res = await apiClient.get<AdminTokenStatItem[]>("/api/v1/admin/ai-chat-logs/token-stats");
     return res.data;
   },
+
+  async restoreAdminChatSession(conversationId: number): Promise<{ success: boolean; conversationId: number }> {
+    const res = await apiClient.post<{ success: boolean; conversationId: number }>(
+      `/api/v1/admin/ai-chat-logs/${conversationId}/restore`
+    );
+    return res.data;
+  },
 };
 
 export interface AdminChatSessionLog {
@@ -245,6 +252,7 @@ export interface AdminChatSessionLog {
   aiWarningMessage: string | null;
   clientIp: string;
   source: string;
+  userDeleted?: boolean;
   title: string | null;
   messageCount: number;
   totalTokens: number;
