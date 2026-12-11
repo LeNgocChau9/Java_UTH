@@ -595,20 +595,6 @@ function WorkspaceContent() {
       return;
     }
 
-    if (choice.mode === "APPEND_EVIDENCE_ONLY") {
-      const repoName = repos.find((r) => r.repositoryId === repoId)?.repoFullName || `Repository #${repoId}`;
-      const evidenceBox = `\n\n---\n\n### 🔍 Khối Bằng chứng Xác thực Nguồn (Grounding Evidence Box)\n\n` +
-        `> **Xác thực bởi:** LivingDocs AI Engine (AST Verification Engine)\n` +
-        `> **File nguồn / Repository:** \`${repoName}\`\n` +
-        `> **Phạm vi Workspace:** \`${scopedFolder || "/"}\`\n` +
-        `> **Mã Commit Hash:** \`verified-ast-grounding\`\n` +
-        `> **Trạng thái:** ✅ Đã đối soát AST\n`;
-      setContent((prev) => prev.trim() + evidenceBox);
-      setIsDirty(true);
-      notify("success", "Đã đính kèm Hộp bằng chứng đối soát AST vào tài liệu!");
-      return;
-    }
-
     let additions = "";
 
     if (choice.selectedHeadings && choice.selectedHeadings.length > 0) {

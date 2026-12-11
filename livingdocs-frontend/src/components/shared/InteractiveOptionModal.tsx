@@ -17,7 +17,6 @@ import type { MissingCodeEntityDto } from "@/services/templateService";
 export type OptionMode =
   | "AUTO_SCAFFOLD_ALL"
   | "CUSTOM_SELECTION"
-  | "APPEND_EVIDENCE_ONLY"
   | "IGNORE_KEEP_RAW";
 
 export interface InteractiveOptionChoice {
@@ -485,47 +484,7 @@ export const InteractiveOptionModal: React.FC<InteractiveOptionModalProps> = ({
               )}
             </div>
 
-            {/* OPTION 3: Giữ nguyên văn bản Word gốc & Chỉ gắn hộp đối soát */}
-            <label
-              onClick={() => {
-                setSelectedMode("APPEND_EVIDENCE_ONLY");
-                setShowCustomDetails(false);
-              }}
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: "1rem",
-                padding: "1rem",
-                borderRadius: "12px",
-                border: "2px solid",
-                borderColor: selectedMode === "APPEND_EVIDENCE_ONLY" ? "#2563eb" : "#e2e8f0",
-                backgroundColor: selectedMode === "APPEND_EVIDENCE_ONLY" ? "#eff6ff" : "#ffffff",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
-              }}
-            >
-              <input
-                type="radio"
-                name="optionMode"
-                checked={selectedMode === "APPEND_EVIDENCE_ONLY"}
-                onChange={() => {
-                  setSelectedMode("APPEND_EVIDENCE_ONLY");
-                  setShowCustomDetails(false);
-                }}
-                style={{ marginTop: "4px", accentColor: "#2563eb" }}
-              />
-              <div style={{ flex: 1 }}>
-                <span style={{ fontWeight: 700, fontSize: "0.9375rem", color: "#1e293b" }}>
-                  Giữ nguyên 100% nội dung Word gốc & Chỉ gắn Hộp đối soát AST
-                </span>
-                <p style={{ margin: "4px 0 0 0", fontSize: "0.8125rem", color: "#64748b", lineHeight: 1.45 }}>
-                  Không chèn thêm tiêu đề còn thiếu vào văn bản, chỉ bổ sung bảng{" "}
-                  <strong>Grounding Evidence Box</strong> ở cuối để lưu vết xác thực mã nguồn.
-                </p>
-              </div>
-            </label>
-
-            {/* OPTION 4: Bỏ qua kiểm tra */}
+            {/* OPTION 3: Bỏ qua kiểm tra */}
             <label
               onClick={() => {
                 setSelectedMode("IGNORE_KEEP_RAW");
