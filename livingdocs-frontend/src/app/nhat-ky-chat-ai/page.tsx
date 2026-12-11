@@ -203,7 +203,7 @@ export default function AdminAiChatLogsPage() {
                 }`}
               >
                 <MessageSquare size={15} />
-                Phiên chat & Vi phạm ({sessions.length})
+                Phiên chat
               </button>
               <button
                 type="button"
@@ -215,7 +215,7 @@ export default function AdminAiChatLogsPage() {
                 }`}
               >
                 <BarChart3 size={15} />
-                Thống kê Token (Top tiêu thụ)
+                Tiêu thụ
               </button>
             </div>
 
