@@ -211,6 +211,11 @@ export const aiChatService = {
     );
     return res.data;
   },
+
+  async getAdminTokenStats(): Promise<AdminTokenStatItem[]> {
+    const res = await apiClient.get<AdminTokenStatItem[]>("/api/v1/admin/ai-chat-logs/token-stats");
+    return res.data;
+  },
 };
 
 export interface AdminChatSessionLog {
@@ -225,6 +230,9 @@ export interface AdminChatSessionLog {
   source: string;
   title: string | null;
   messageCount: number;
+  totalTokens: number;
+  violationCount: number;
+  hasViolation: boolean;
   lastQuestion: string | null;
   createdAt: string | null;
   updatedAt: string | null;
@@ -241,5 +249,22 @@ export interface AdminChatMessageLog {
   model: string | null;
   status: string;
   clientIp: string | null;
+  tokenCount: number;
+  isViolation: boolean;
+  violationReason: string | null;
   createdAt: string | null;
+}
+
+export interface AdminTokenStatItem {
+  userId: number | null;
+  userEmail: string | null;
+  userName: string | null;
+  userRole: string;
+  aiBlocked: boolean;
+  messageCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  violationCount: number;
+  lastActiveAt: string | null;
 }

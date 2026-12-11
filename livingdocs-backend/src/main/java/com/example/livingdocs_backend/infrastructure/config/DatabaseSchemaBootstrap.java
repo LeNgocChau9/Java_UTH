@@ -425,6 +425,9 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         execQuietly("ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS source VARCHAR(40) NOT NULL DEFAULT 'ZAZA_CHAT'");
         execQuietly("ALTER TABLE chat_conversations ALTER COLUMN user_id DROP NOT NULL");
         execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS client_ip VARCHAR(100)");
+        execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS token_count INTEGER NOT NULL DEFAULT 0");
+        execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS is_violation BOOLEAN NOT NULL DEFAULT FALSE");
+        execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS violation_reason VARCHAR(255)");
         execQuietly("ALTER TABLE chat_messages ALTER COLUMN user_id DROP NOT NULL");
 
         // 2. Tenant workspace_id columns on domain tables

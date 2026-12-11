@@ -326,17 +326,15 @@ public class AiChatController {
     }
 
     private String extractClientIp(HttpServletRequest request) {
-        if (request == null) return "unknown";
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return realIp.trim();
+        if (request == null) return null;
+        for (String header : new String[]{"CF-Connecting-IP", "True-Client-IP", "X-Forwarded-For", "X-Real-IP"}) {
+            String val = request.getHeader(header);
+            if (val != null && !val.isBlank() && !"unknown".equalsIgnoreCase(val.trim())) {
+                return val.split(",")[0].trim();
+            }
         }
         String remote = request.getRemoteAddr();
-        return (remote != null && !remote.isBlank()) ? remote : "unknown";
+        return (remote != null && !remote.isBlank()) ? remote : null;
     }
 
     private UserPrincipal requireAuthenticatedPrincipal(UserPrincipal principal) {

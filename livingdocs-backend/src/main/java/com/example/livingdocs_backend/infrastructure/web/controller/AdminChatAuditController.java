@@ -21,6 +21,19 @@ import java.util.*;
 @PreAuthorize("hasRole('ADMIN')")
 public class AdminChatAuditController {
 
+    private static final String VIOLATION_SQL_PREDICATE = """
+        (COALESCE(m.is_violation, FALSE) = TRUE
+         OR UPPER(COALESCE(m.query_mode, '')) = 'ROLE_RESTRICTED'
+         OR (m.role = 'USER' AND LENGTH(COALESCE(m.content, '')) > 5000)
+         OR (m.role = 'ASSISTANT' AND (
+                LOWER(COALESCE(m.content, '')) LIKE '%không có quyền truy vấn%'
+             OR LOWER(COALESCE(m.content, '')) LIKE '%chỉ trả lời những gì liên quan%'
+         )))
+    """;
+
+    private static final String TOKEN_EXPR_SQL =
+            "CASE WHEN COALESCE(m.token_count, 0) > 0 THEN m.token_count ELSE GREATEST(1, CEIL(LENGTH(COALESCE(m.content, '')) / 3.5)::int) END";
+
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired(required = false)
@@ -47,16 +60,21 @@ public class AdminChatAuditController {
                 COALESCE(r.role_name, 'GUEST') AS user_role,
                 COALESCE(u.ai_blocked, FALSE) AS ai_blocked,
                 u.ai_warning_message,
-                COALESCE(NULLIF(c.client_ip, ''), (
-                    SELECT m.client_ip FROM chat_messages m
+                COALESCE(NULLIF(NULLIF(c.client_ip, ''), 'unknown'), (
+                    SELECT NULLIF(NULLIF(m.client_ip, ''), 'unknown')
+                    FROM chat_messages m
                     WHERE m.conversation_id = c.conversation_id AND m.client_ip IS NOT NULL
                     ORDER BY m.message_id DESC LIMIT 1
-                ), 'unknown') AS client_ip,
+                )) AS client_ip,
                 COALESCE(c.source, 'ZAZA_CHAT') AS source,
                 c.title,
                 c.created_at,
                 c.updated_at,
                 (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.conversation_id) AS message_count,
+                (SELECT COALESCE(SUM(""" + TOKEN_EXPR_SQL + """
+                    ), 0) FROM chat_messages m WHERE m.conversation_id = c.conversation_id) AS total_tokens,
+                (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.conversation_id AND """ + VIOLATION_SQL_PREDICATE + """
+                    ) AS violation_count,
                 (SELECT m.content FROM chat_messages m
                  WHERE m.conversation_id = c.conversation_id AND m.role = 'USER'
                  ORDER BY m.message_id DESC LIMIT 1) AS last_question
@@ -75,6 +93,8 @@ public class AdminChatAuditController {
                 sql,
                 (rs, rowNum) -> {
                     Map<String, Object> item = new LinkedHashMap<>();
+                    String ip = rs.getString("client_ip");
+                    int violationCount = rs.getInt("violation_count");
                     item.put("conversationId", rs.getLong("conversation_id"));
                     item.put("userId", rs.getObject("user_id") != null ? rs.getLong("user_id") : null);
                     item.put("userEmail", rs.getString("user_email"));
@@ -82,10 +102,13 @@ public class AdminChatAuditController {
                     item.put("userRole", rs.getString("user_role"));
                     item.put("aiBlocked", rs.getBoolean("ai_blocked"));
                     item.put("aiWarningMessage", rs.getString("ai_warning_message"));
-                    item.put("clientIp", rs.getString("client_ip"));
+                    item.put("clientIp", (ip != null && !ip.isBlank()) ? ip : "Chưa ghi nhận");
                     item.put("source", rs.getString("source"));
                     item.put("title", rs.getString("title"));
                     item.put("messageCount", rs.getInt("message_count"));
+                    item.put("totalTokens", rs.getLong("total_tokens"));
+                    item.put("violationCount", violationCount);
+                    item.put("hasViolation", violationCount > 0);
                     item.put("lastQuestion", rs.getString("last_question"));
                     Timestamp created = rs.getTimestamp("created_at");
                     Timestamp updated = rs.getTimestamp("updated_at");
@@ -102,10 +125,33 @@ public class AdminChatAuditController {
     @GetMapping("/{conversationId}/messages")
     public ResponseEntity<List<Map<String, Object>>> listMessages(@PathVariable Long conversationId) {
         String sql = """
-            SELECT message_id, conversation_id, user_id, role, content, query_mode, provider, model, status, client_ip, created_at
-            FROM chat_messages
-            WHERE conversation_id = ?
-            ORDER BY created_at ASC, message_id ASC
+            SELECT
+                m.message_id,
+                m.conversation_id,
+                m.user_id,
+                m.role,
+                m.content,
+                m.query_mode,
+                m.provider,
+                m.model,
+                m.status,
+                m.client_ip,
+                m.created_at,
+                (""" + TOKEN_EXPR_SQL + """
+                ) AS token_count,
+                """ + VIOLATION_SQL_PREDICATE + """
+                AS is_violation,
+                CASE
+                    WHEN COALESCE(m.violation_reason, '') <> '' THEN m.violation_reason
+                    WHEN UPPER(COALESCE(m.query_mode, '')) = 'ROLE_RESTRICTED' THEN 'Hỏi dữ liệu vượt quá quyền vai trò'
+                    WHEN m.role = 'USER' AND LENGTH(COALESCE(m.content, '')) > 5000 THEN 'Câu hỏi vượt quá 1.500 token'
+                    WHEN m.role = 'ASSISTANT' AND LOWER(COALESCE(m.content, '')) LIKE '%không có quyền truy vấn%' THEN 'Bị từ chối do vượt quyền'
+                    WHEN m.role = 'ASSISTANT' AND LOWER(COALESCE(m.content, '')) LIKE '%chỉ trả lời những gì liên quan%' THEN 'Hỏi ngoài phạm vi hệ thống'
+                    ELSE NULL
+                END AS violation_reason
+            FROM chat_messages m
+            WHERE m.conversation_id = ?
+            ORDER BY m.created_at ASC, m.message_id ASC
         """;
         List<Map<String, Object>> rows = jdbcTemplate.query(sql, (rs, rowNum) -> {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -119,10 +165,59 @@ public class AdminChatAuditController {
             item.put("model", rs.getString("model"));
             item.put("status", rs.getString("status"));
             item.put("clientIp", rs.getString("client_ip"));
+            item.put("tokenCount", rs.getInt("token_count"));
+            item.put("isViolation", rs.getBoolean("is_violation"));
+            item.put("violationReason", rs.getString("violation_reason"));
             Timestamp created = rs.getTimestamp("created_at");
             item.put("createdAt", created != null ? created.toInstant().toString() : null);
             return item;
         }, conversationId);
+        return ResponseEntity.ok(rows);
+    }
+
+    @GetMapping("/token-stats")
+    public ResponseEntity<List<Map<String, Object>>> getTokenStats() {
+        String sql = """
+            SELECT
+                m.user_id,
+                u.email AS user_email,
+                u.full_name AS user_name,
+                COALESCE(r.role_name, 'GUEST') AS user_role,
+                COALESCE(u.ai_blocked, FALSE) AS ai_blocked,
+                COUNT(*) AS message_count,
+                COALESCE(SUM(CASE WHEN m.role = 'USER' THEN """ + TOKEN_EXPR_SQL + """
+                    ELSE 0 END), 0) AS prompt_tokens,
+                COALESCE(SUM(CASE WHEN m.role <> 'USER' THEN """ + TOKEN_EXPR_SQL + """
+                    ELSE 0 END), 0) AS completion_tokens,
+                COALESCE(SUM(""" + TOKEN_EXPR_SQL + """
+                    ), 0) AS total_tokens,
+                COALESCE(SUM(CASE WHEN """ + VIOLATION_SQL_PREDICATE + """
+                    THEN 1 ELSE 0 END), 0) AS violation_count,
+                MAX(m.created_at) AS last_active_at
+            FROM chat_messages m
+            LEFT JOIN users u ON u.user_id = m.user_id
+            LEFT JOIN roles r ON r.role_id = u.role_id
+            GROUP BY m.user_id, u.email, u.full_name, r.role_name, u.ai_blocked
+            ORDER BY total_tokens DESC, message_count DESC
+        """;
+
+        List<Map<String, Object>> rows = jdbcTemplate.query(sql, (rs, rowNum) -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("userId", rs.getObject("user_id") != null ? rs.getLong("user_id") : null);
+            item.put("userEmail", rs.getString("user_email"));
+            item.put("userName", rs.getString("user_name"));
+            item.put("userRole", rs.getString("user_role"));
+            item.put("aiBlocked", rs.getBoolean("ai_blocked"));
+            item.put("messageCount", rs.getInt("message_count"));
+            item.put("promptTokens", rs.getLong("prompt_tokens"));
+            item.put("completionTokens", rs.getLong("completion_tokens"));
+            item.put("totalTokens", rs.getLong("total_tokens"));
+            item.put("violationCount", rs.getInt("violation_count"));
+            Timestamp lastActive = rs.getTimestamp("last_active_at");
+            item.put("lastActiveAt", lastActive != null ? lastActive.toInstant().toString() : null);
+            return item;
+        });
+
         return ResponseEntity.ok(rows);
     }
 

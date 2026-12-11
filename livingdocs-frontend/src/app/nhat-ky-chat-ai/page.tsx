@@ -7,12 +7,16 @@ import {
   aiChatService,
   type AdminChatMessageLog,
   type AdminChatSessionLog,
+  type AdminTokenStatItem,
 } from "@/services/aiChatService";
 import {
   AlertTriangle,
+  BarChart3,
   Bot,
+  Check,
   Eye,
   Lock,
+  MessageSquare,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -49,7 +53,9 @@ export default function AdminAiChatLogsPage() {
   const { roles } = useSession();
   const isAdmin = roles.includes("ADMIN");
 
+  const [activeTab, setActiveTab] = useState<"sessions" | "tokens">("sessions");
   const [sessions, setSessions] = useState<AdminChatSessionLog[]>([]);
+  const [tokenStats, setTokenStats] = useState<AdminTokenStatItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -58,15 +64,19 @@ export default function AdminAiChatLogsPage() {
   const [sessionMessages, setSessionMessages] = useState<AdminChatMessageLog[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
-  const [warnTarget, setWarnTarget] = useState<AdminChatSessionLog | null>(null);
+  const [warnTarget, setWarnTarget] = useState<{ userId: number; userName: string | null; userEmail: string | null } | null>(null);
   const [warnReason, setWarnReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const loadSessions = useCallback(async (query = search) => {
+  const loadAll = useCallback(async (query = search) => {
     setLoading(true);
     try {
-      const data = await aiChatService.listAdminChatLogs(query, 150);
-      setSessions(data);
+      const [sessionData, statsData] = await Promise.all([
+        aiChatService.listAdminChatLogs(query, 150),
+        aiChatService.getAdminTokenStats(),
+      ]);
+      setSessions(sessionData);
+      setTokenStats(statsData);
     } catch {
       setFeedback({ type: "err", text: "Không thể tải nhật ký chat AI. Kiểm tra quyền ADMIN." });
     } finally {
@@ -76,9 +86,9 @@ export default function AdminAiChatLogsPage() {
 
   useEffect(() => {
     if (isAdmin) {
-      void loadSessions("");
+      void loadAll("");
     }
-  }, [isAdmin, loadSessions]);
+  }, [isAdmin, loadAll]);
 
   const handleOpenMessages = async (session: AdminChatSessionLog) => {
     setSelectedSession(session);
@@ -94,23 +104,23 @@ export default function AdminAiChatLogsPage() {
     }
   };
 
-  const handleToggleLock = async (session: AdminChatSessionLog) => {
-    if (!session.userId) return;
-    const nextBlocked = !session.aiBlocked;
+  const handleToggleLock = async (userId: number | null, currentBlocked: boolean, userEmail: string | null) => {
+    if (!userId) return;
+    const nextBlocked = !currentBlocked;
     setSubmitting(true);
     try {
       await aiChatService.toggleUserAiLock(
-        session.userId,
+        userId,
         nextBlocked,
         nextBlocked ? "Vi phạm quy định sử dụng AI trên hệ thống." : undefined
       );
       setFeedback({
         type: "ok",
         text: nextBlocked
-          ? `Đã khóa quyền sử dụng AI của ${session.userEmail || "User #" + session.userId}.`
-          : `Đã mở lại quyền sử dụng AI cho ${session.userEmail || "User #" + session.userId}.`,
+          ? `Đã khóa quyền sử dụng AI của ${userEmail || "User #" + userId}.`
+          : `Đã mở lại quyền sử dụng AI cho ${userEmail || "User #" + userId}.`,
       });
-      await loadSessions();
+      await loadAll();
     } catch {
       setFeedback({ type: "err", text: "Không thể cập nhật trạng thái khóa AI (không thể tự khóa chính mình)." });
     } finally {
@@ -133,7 +143,7 @@ export default function AdminAiChatLogsPage() {
       });
       setWarnTarget(null);
       setWarnReason("");
-      await loadSessions();
+      await loadAll();
     } catch {
       setFeedback({ type: "err", text: "Không thể gửi cảnh cáo tới người dùng." });
     } finally {
@@ -145,18 +155,13 @@ export default function AdminAiChatLogsPage() {
     <AppShell>
       <div className="mx-auto max-w-7xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-              <Bot className="text-emerald-700" size={24} />
-              Nhật ký chat AI
-            </h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Theo dõi từng phiên trò chuyện AI, địa chỉ IP, nội dung câu hỏi và cảnh cáo hoặc khóa quyền dùng AI.
-            </p>
-          </div>
+          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+            <Bot className="text-emerald-700" size={24} />
+            Nhật ký chat AI
+          </h1>
           <button
             type="button"
-            onClick={() => void loadSessions()}
+            onClick={() => void loadAll()}
             disabled={loading}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
@@ -186,121 +191,290 @@ export default function AdminAiChatLogsPage() {
               </div>
             )}
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void loadSessions(search);
-              }}
-              className="flex flex-wrap gap-2"
-            >
-              <div className="relative flex-1 min-w-[260px]">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm theo email, tên người dùng, địa chỉ IP hoặc tiêu đề phiên..."
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 focus:border-emerald-600 focus:outline-none"
-                />
-              </div>
+            {/* Tabs */}
+            <div className="flex items-center gap-2 border-b border-slate-200">
               <button
-                type="submit"
-                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                type="button"
+                onClick={() => setActiveTab("sessions")}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
+                  activeTab === "sessions"
+                    ? "border-emerald-700 text-emerald-800"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
               >
-                Tìm kiếm
+                <MessageSquare size={15} />
+                Phiên chat & Vi phạm ({sessions.length})
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={() => setActiveTab("tokens")}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
+                  activeTab === "tokens"
+                    ? "border-emerald-700 text-emerald-800"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <BarChart3 size={15} />
+                Thống kê Token (Top tiêu thụ)
+              </button>
+            </div>
 
-            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Phiên</th>
-                    <th className="px-4 py-3">Người dùng</th>
-                    <th className="px-4 py-3">Địa chỉ IP</th>
-                    <th className="px-4 py-3">Kênh AI</th>
-                    <th className="px-4 py-3">Câu hỏi gần nhất</th>
-                    <th className="px-4 py-3">Cập nhật</th>
-                    <th className="px-4 py-3">Quyền AI</th>
-                    <th className="px-4 py-3 text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {loading ? (
+            {activeTab === "sessions" ? (
+              <>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void loadAll(search);
+                  }}
+                  className="flex flex-wrap gap-2"
+                >
+                  <div className="relative flex-1 min-w-[260px]">
+                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Tìm theo email, tên người dùng, địa chỉ IP hoặc tiêu đề phiên..."
+                      className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                  >
+                    Tìm kiếm
+                  </button>
+                </form>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+                  <table className="min-w-full divide-y divide-slate-200 text-sm">
+                    <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-3">Phiên</th>
+                        <th className="px-4 py-3">Người dùng</th>
+                        <th className="px-4 py-3">Địa chỉ IP</th>
+                        <th className="px-4 py-3">Kênh AI</th>
+                        <th className="px-4 py-3">Câu hỏi gần nhất</th>
+                        <th className="px-4 py-3 text-center">Vi phạm</th>
+                        <th className="px-4 py-3">Cập nhật</th>
+                        <th className="px-4 py-3">Quyền AI</th>
+                        <th className="px-4 py-3 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {loading ? (
+                        <tr>
+                          <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                            Đang tải dữ liệu phiên chat AI...
+                          </td>
+                        </tr>
+                      ) : sessions.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                            Chưa có phiên chat AI nào được ghi nhận.
+                          </td>
+                        </tr>
+                      ) : (
+                        sessions.map((s) => (
+                          <tr key={s.conversationId} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                              #{s.conversationId}
+                              <div className="text-[11px] text-slate-400">
+                                {s.messageCount} tin • {s.totalTokens.toLocaleString("vi-VN")} tok
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              {s.userId ? (
+                                <div>
+                                  <div className="font-semibold text-slate-900">{s.userName || "User #" + s.userId}</div>
+                                  <div className="text-xs text-slate-500">{s.userEmail}</div>
+                                  <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                    {s.userRole}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div>
+                                  <div className="font-semibold text-slate-700">Khách chưa đăng nhập</div>
+                                  <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    GUEST
+                                  </span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-700">{s.clientIp}</td>
+                            <td className="px-4 py-3 text-xs font-medium text-slate-700">{sourceLabel(s.source)}</td>
+                            <td className="px-4 py-3 max-w-xs">
+                              <div className="truncate text-xs text-slate-700" title={s.lastQuestion || s.title || ""}>
+                                {s.lastQuestion || s.title || "—"}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-center">
+                              {s.hasViolation ? (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-700"
+                                  title="Phát hiện câu hỏi vượt quyền hoặc quá ngưỡng token"
+                                >
+                                  <Check size={12} /> Vi phạm ({s.violationCount})
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                              {formatDateTime(s.updatedAt)}
+                            </td>
+                            <td className="px-4 py-3">
+                              {!s.userId ? (
+                                <span className="text-xs text-slate-400">Theo IP (3 lượt)</span>
+                              ) : s.aiBlocked ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+                                  <Lock size={11} /> Đã khóa AI
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                  Đang mở
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenMessages(s)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Eye size={13} /> Xem chat
+                                </button>
+                                {s.userId && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={submitting}
+                                      onClick={() => {
+                                        setWarnTarget({ userId: s.userId!, userName: s.userName, userEmail: s.userEmail });
+                                        setWarnReason("");
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                                    >
+                                      <AlertTriangle size={13} /> Cảnh cáo
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={submitting}
+                                      onClick={() => void handleToggleLock(s.userId, s.aiBlocked, s.userEmail)}
+                                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-white ${
+                                        s.aiBlocked
+                                          ? "bg-emerald-600 hover:bg-emerald-700"
+                                          : "bg-rose-600 hover:bg-rose-700"
+                                      }`}
+                                    >
+                                      {s.aiBlocked ? <Unlock size={13} /> : <Lock size={13} />}
+                                      {s.aiBlocked ? "Mở AI" : "Khóa AI"}
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              /* Tab 2: Top Token Consumption */
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                  <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                        Đang tải dữ liệu phiên chat AI...
-                      </td>
+                      <th className="px-4 py-3">Top</th>
+                      <th className="px-4 py-3">Người dùng</th>
+                      <th className="px-4 py-3 text-right">Tin nhắn</th>
+                      <th className="px-4 py-3 text-right">Token hỏi</th>
+                      <th className="px-4 py-3 text-right">Token AI trả lời</th>
+                      <th className="px-4 py-3 text-right">Tổng Token</th>
+                      <th className="px-4 py-3 text-center">Vi phạm</th>
+                      <th className="px-4 py-3">Quyền AI</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
                     </tr>
-                  ) : sessions.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                        Chưa có phiên chat AI nào được ghi nhận.
-                      </td>
-                    </tr>
-                  ) : (
-                    sessions.map((s) => (
-                      <tr key={s.conversationId} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-mono text-xs text-slate-600">
-                          #{s.conversationId}
-                          <div className="text-[11px] text-slate-400">{s.messageCount} tin nhắn</div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                          Đang tải thống kê token...
                         </td>
-                        <td className="px-4 py-3">
-                          {s.userId ? (
-                            <div>
-                              <div className="font-semibold text-slate-900">{s.userName || "User #" + s.userId}</div>
-                              <div className="text-xs text-slate-500">{s.userEmail}</div>
-                              <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                {s.userRole}
+                      </tr>
+                    ) : tokenStats.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                          Chưa có dữ liệu tiêu thụ token.
+                        </td>
+                      </tr>
+                    ) : (
+                      tokenStats.map((u, idx) => (
+                        <tr key={u.userId ?? `guest-${idx}`} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700">#{idx + 1}</td>
+                          <td className="px-4 py-3">
+                            {u.userId ? (
+                              <div>
+                                <div className="font-semibold text-slate-900">{u.userName || "User #" + u.userId}</div>
+                                <div className="text-xs text-slate-500">{u.userEmail}</div>
+                                <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  {u.userRole}
+                                </span>
+                              </div>
+                            ) : (
+                              <div>
+                                <div className="font-semibold text-slate-700">Khách chưa đăng nhập</div>
+                                <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  GUEST
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                            {u.messageCount.toLocaleString("vi-VN")}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums text-sky-700 font-medium">
+                            {u.promptTokens.toLocaleString("vi-VN")}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums text-emerald-700 font-medium">
+                            {u.completionTokens.toLocaleString("vi-VN")}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums font-bold text-slate-900">
+                            {u.totalTokens.toLocaleString("vi-VN")}
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            {u.violationCount > 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-700">
+                                <Check size={12} /> {u.violationCount}
                               </span>
-                            </div>
-                          ) : (
-                            <div>
-                              <div className="font-semibold text-slate-700">Khách chưa đăng nhập</div>
-                              <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                GUEST
+                            ) : (
+                              <span className="text-xs text-slate-400">0</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            {!u.userId ? (
+                              <span className="text-xs text-slate-400">Theo IP</span>
+                            ) : u.aiBlocked ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+                                <Lock size={11} /> Đã khóa
                               </span>
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-700">{s.clientIp}</td>
-                        <td className="px-4 py-3 text-xs font-medium text-slate-700">{sourceLabel(s.source)}</td>
-                        <td className="px-4 py-3 max-w-xs">
-                          <div className="truncate text-xs text-slate-700" title={s.lastQuestion || s.title || ""}>
-                            {s.lastQuestion || s.title || "—"}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
-                          {formatDateTime(s.updatedAt)}
-                        </td>
-                        <td className="px-4 py-3">
-                          {!s.userId ? (
-                            <span className="text-xs text-slate-400">Theo IP (3 lượt)</span>
-                          ) : s.aiBlocked ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
-                              <Lock size={11} /> Đã khóa AI
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                              Đang mở
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenMessages(s)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                            >
-                              <Eye size={13} /> Xem chat
-                            </button>
-                            {s.userId && (
-                              <>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                Đang mở
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            {u.userId && (
+                              <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
                                   disabled={submitting}
                                   onClick={() => {
-                                    setWarnTarget(s);
+                                    setWarnTarget({ userId: u.userId!, userName: u.userName, userEmail: u.userEmail });
                                     setWarnReason("");
                                   }}
                                   className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
@@ -310,26 +484,26 @@ export default function AdminAiChatLogsPage() {
                                 <button
                                   type="button"
                                   disabled={submitting}
-                                  onClick={() => void handleToggleLock(s)}
+                                  onClick={() => void handleToggleLock(u.userId, u.aiBlocked, u.userEmail)}
                                   className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-white ${
-                                    s.aiBlocked
+                                    u.aiBlocked
                                       ? "bg-emerald-600 hover:bg-emerald-700"
                                       : "bg-rose-600 hover:bg-rose-700"
                                   }`}
                                 >
-                                  {s.aiBlocked ? <Unlock size={13} /> : <Lock size={13} />}
-                                  {s.aiBlocked ? "Mở AI" : "Khóa AI"}
+                                  {u.aiBlocked ? <Unlock size={13} /> : <Lock size={13} />}
+                                  {u.aiBlocked ? "Mở AI" : "Khóa AI"}
                                 </button>
-                              </>
+                              </div>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -345,7 +519,7 @@ export default function AdminAiChatLogsPage() {
                 </h2>
                 <p className="text-xs text-slate-500">
                   {selectedSession.userEmail || "Khách"} • IP: {selectedSession.clientIp} •{" "}
-                  {sourceLabel(selectedSession.source)}
+                  {sourceLabel(selectedSession.source)} • {selectedSession.totalTokens.toLocaleString("vi-VN")} token
                 </p>
               </div>
               <button
@@ -368,17 +542,24 @@ export default function AdminAiChatLogsPage() {
                     <div
                       key={msg.messageId}
                       className={`rounded-xl border p-3.5 text-sm ${
-                        isUser
+                        msg.isViolation
+                          ? "border-rose-300 bg-rose-50/80 text-slate-900"
+                          : isUser
                           ? "ml-8 border-emerald-200 bg-emerald-50 text-slate-900"
                           : "mr-8 border-slate-200 bg-white text-slate-800"
                       }`}
                     >
-                      <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
-                        <span className="font-bold">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="font-bold flex items-center gap-1.5">
                           {isUser ? "Người dùng hỏi" : `AI trả lời (${msg.model || msg.provider || "AI"})`}
+                          {msg.isViolation && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              <Check size={10} /> Vi phạm{msg.violationReason ? `: ${msg.violationReason}` : ""}
+                            </span>
+                          )}
                         </span>
                         <span>
-                          {formatDateTime(msg.createdAt)}
+                          {msg.tokenCount} token • {formatDateTime(msg.createdAt)}
                           {msg.clientIp ? ` • IP: ${msg.clientIp}` : ""}
                         </span>
                       </div>

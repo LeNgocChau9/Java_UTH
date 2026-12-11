@@ -205,32 +205,27 @@ export function WeeklyTrendChart({ items }: { items: DashboardTrendItem[] }) {
                   <div>Cảnh báo: {item.driftAlerts} • AST: {item.coverageRate}%</div>
                 </div>
 
-                {/* Vertical grouped columns with spring motion */}
-                <div className="flex h-36 w-full items-end justify-center gap-2 border-b border-slate-100 px-2 pb-1.5">
-                  <div className="flex h-full w-4 items-end justify-center rounded-t-md bg-slate-100/80">
-                    <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${hCreated}%` }}
-                      transition={SPRING}
-                      className="w-full rounded-t-md bg-sky-500"
-                    />
-                  </div>
-                  <div className="flex h-full w-4 items-end justify-center rounded-t-md bg-slate-100/80">
-                    <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${hApproved}%` }}
-                      transition={SPRING}
-                      className="w-full rounded-t-md bg-emerald-500"
-                    />
-                  </div>
-                  <div className="flex h-full w-4 items-end justify-center rounded-t-md bg-slate-100/80">
-                    <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${hDrift}%` }}
-                      transition={SPRING}
-                      className="w-full rounded-t-md bg-amber-500"
-                    />
-                  </div>
+                {/* Wide rectangular grouped columns with direct value labels */}
+                <div className="flex h-44 w-full items-end justify-between gap-3 border-b border-slate-200 px-2 pb-1.5">
+                  {[
+                    { value: item.createdDocs, height: hCreated, barClass: "bg-sky-500", textClass: "text-sky-700" },
+                    { value: item.approvedDocs, height: hApproved, barClass: "bg-emerald-500", textClass: "text-emerald-700" },
+                    { value: item.driftAlerts, height: hDrift, barClass: "bg-amber-500", textClass: "text-amber-700" },
+                  ].map((col, idx) => (
+                    <div key={idx} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
+                      <span className={`text-[11px] font-bold tabular-nums leading-none ${col.value > 0 ? col.textClass : "text-slate-300"}`}>
+                        {col.value}
+                      </span>
+                      <div className="flex w-full flex-1 items-end rounded-t-md bg-slate-100/80 overflow-hidden">
+                        <motion.div
+                          initial={{ height: 0 }}
+                          animate={{ height: `${col.height}%` }}
+                          transition={SPRING}
+                          className={`w-full rounded-t-md ${col.barClass}`}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
                 {/* AST Coverage pill */}
