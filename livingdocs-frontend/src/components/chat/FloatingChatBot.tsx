@@ -86,9 +86,13 @@ function FloatingChatBotInner() {
   const [attachedFile, setAttachedFile] = useState<{ name: string; content: string } | null>(null);
   const [extractingFile, setExtractingFile] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voicePulse, setVoicePulse] = useState(false);
+  const voicePulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [resolvedAdminActions, setResolvedAdminActions] = useState<Record<string, "CONFIRMED" | "CANCELLED" | "EXECUTING">>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
+  const shouldListenRef = useRef(false);
+  const voiceBaseInputRef = useRef("");
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -191,6 +195,15 @@ function FloatingChatBotInner() {
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(el.scrollHeight, 140);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 140 ? "auto" : "hidden";
+  }, [input, isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -336,9 +349,22 @@ function FloatingChatBotInner() {
     }
   };
 
+  useEffect(() => {
+    return () => {
+      shouldListenRef.current = false;
+      if (voicePulseTimerRef.current) clearTimeout(voicePulseTimerRef.current);
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+    };
+  }, []);
+
   const toggleVoiceInput = () => {
     if (typeof window === "undefined") return;
     if (listening && recognitionRef.current) {
+      shouldListenRef.current = false;
+      if (voicePulseTimerRef.current) clearTimeout(voicePulseTimerRef.current);
+      setVoicePulse(false);
       try {
         recognitionRef.current.stop();
       } catch {}
@@ -364,17 +390,57 @@ function FloatingChatBotInner() {
     const rec = new SpeechRecognitionCtor();
     rec.lang = "vi-VN";
     rec.interimResults = true;
-    rec.continuous = false;
-    const baseInput = input.trim();
+    rec.continuous = true;
+    shouldListenRef.current = true;
+    voiceBaseInputRef.current = input.trim();
     rec.onresult = (event: any) => {
-      let transcript = "";
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
+      let finalChunk = "";
+      let interimChunk = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const text = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) {
+          finalChunk += text;
+        } else {
+          interimChunk += text;
+        }
       }
-      setInput((baseInput ? baseInput + " " : "") + transcript.trim());
+      if (finalChunk.trim() || interimChunk.trim()) {
+        setVoicePulse(true);
+        if (voicePulseTimerRef.current) clearTimeout(voicePulseTimerRef.current);
+        voicePulseTimerRef.current = setTimeout(() => setVoicePulse(false), 220);
+      }
+      if (finalChunk.trim()) {
+        voiceBaseInputRef.current = [voiceBaseInputRef.current, finalChunk.trim()]
+          .filter(Boolean)
+          .join(" ");
+      }
+      setInput(
+        [voiceBaseInputRef.current, interimChunk.trim()]
+          .filter(Boolean)
+          .join(" ")
+      );
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+    rec.onerror = (event: any) => {
+      if (event?.error === "not-allowed" || event?.error === "service-not-allowed") {
+        shouldListenRef.current = false;
+        setListening(false);
+      }
+    };
+    rec.onend = () => {
+      if (shouldListenRef.current) {
+        setTimeout(() => {
+          if (!shouldListenRef.current) return;
+          try {
+            rec.start();
+          } catch {
+            shouldListenRef.current = false;
+            setListening(false);
+          }
+        }, 150);
+        return;
+      }
+      setListening(false);
+    };
     recognitionRef.current = rec;
     setListening(true);
     rec.start();
@@ -454,6 +520,7 @@ function FloatingChatBotInner() {
 
     setMessages((prev) => [...prev.filter((m) => m.id !== "init-1"), optimisticUserMsg]);
     setInput("");
+    voiceBaseInputRef.current = "";
     setAttachedFile(null);
     setSending(true);
 
@@ -997,12 +1064,12 @@ function FloatingChatBotInner() {
               <div
                 style={{
                   display: "flex",
-                  alignItems: "center",
+                  alignItems: "flex-end",
                   gap: 6,
                   backgroundColor: "#f8fafc",
                   borderRadius: 10,
                   border: "1px solid #cbd5e1",
-                  padding: "4px 8px",
+                  padding: "6px 8px",
                 }}
               >
                 <button
@@ -1033,15 +1100,32 @@ function FloatingChatBotInner() {
                     background: listening ? "#fee2e2" : "transparent",
                     color: listening ? "#dc2626" : "#64748b",
                     borderRadius: 6,
+                    width: 24,
+                    height: 24,
                     cursor: "pointer",
                     display: "grid",
                     placeItems: "center",
                     padding: 3,
                     flexShrink: 0,
+                    transform: listening && voicePulse ? "scale(1.18) rotate(-6deg)" : "scale(1)",
+                    boxShadow: listening && voicePulse ? "0 0 0 4px rgba(220, 38, 38, 0.2)" : "none",
+                    transition: "transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease",
                   }}
-                  title={listening ? "Đang nghe... bấm để dừng" : "Nói bằng giọng nói (Micro)"}
+                  title={listening ? "Đang nghe liên tục... bấm để dừng" : "Nói bằng giọng nói (Micro)"}
                 >
-                  {listening ? <MicOff size={15} /> : <Mic size={15} />}
+                  {listening ? (
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 2,
+                        backgroundColor: "#dc2626",
+                        display: "block",
+                      }}
+                    />
+                  ) : (
+                    <Mic size={15} />
+                  )}
                 </button>
 
                 <textarea
@@ -1059,7 +1143,9 @@ function FloatingChatBotInner() {
                     backgroundColor: "transparent",
                     fontSize: 12,
                     resize: "none",
-                    maxHeight: 70,
+                    maxHeight: 140,
+                    overflowY: "hidden",
+                    padding: "4px 0",
                     lineHeight: 1.4,
                     color: "#0f172a",
                   }}

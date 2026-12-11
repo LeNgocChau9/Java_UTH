@@ -39,6 +39,7 @@ public class ExternalIntegrationWebhookDispatcher {
     public static final String EVENT_REVIEW_SUBMITTED = "REVIEW_SUBMITTED";
     public static final String EVENT_REVIEW_REJECTED = "REVIEW_REJECTED";
     public static final String EVENT_DOCUMENT_PUBLISHED = "DOCUMENT_PUBLISHED";
+    public static final String EVENT_MEMBER_JOINED_GROUP = "MEMBER_JOINED_GROUP";
     public static final String EVENT_TEST_CONNECTION = "TEST_CONNECTION";
 
     public static final String SLACK_COLOR_DRIFT = "#e01e5a";
@@ -254,6 +255,95 @@ public class ExternalIntegrationWebhookDispatcher {
 
         Long targetWorkspaceId = resolveWorkspaceIdForEvent(null, docId);
         dispatchAsync(targetWorkspaceId, EVENT_DOCUMENT_PUBLISHED, title, summary, SLACK_COLOR_PUBLISHED, DISCORD_COLOR_GREEN, fields, data);
+    }
+
+    /**
+     * Bắn thông báo tới toàn bộ kênh Telegram và Discord đang kết nối khi có thành viên tham gia hoặc được bổ nhiệm vào nhóm.
+     */
+    public void dispatchMemberJoinedGroup(Long userId, String memberName, String memberEmail, Long workspaceId, String groupName, String actorEmail) {
+        if (integrationRepository == null) {
+            return;
+        }
+        List<ExternalIntegrationEntity> allActive;
+        try {
+            allActive = integrationRepository.findAll().stream()
+                    .filter(ExternalIntegrationEntity::isEnabled)
+                    .filter(e -> "TELEGRAM".equalsIgnoreCase(e.getProvider()) || "DISCORD".equalsIgnoreCase(e.getProvider()))
+                    .toList();
+        } catch (Exception ex) {
+            log.warn("[WebhookDispatcher] Không thể truy vấn external_integrations cho MEMBER_JOINED_GROUP: {}", ex.getMessage());
+            return;
+        }
+        if (allActive.isEmpty()) {
+            return;
+        }
+
+        String displayMember = StringUtils.hasText(memberName) ? memberName : (StringUtils.hasText(memberEmail) ? memberEmail : "User #" + userId);
+        String displayGroup = StringUtils.hasText(groupName) ? groupName : "Nhóm #" + workspaceId;
+        String title = "Thành viên tham gia nhóm";
+        String summary = String.format("%s (%s) vừa được bổ nhiệm / tham gia vào nhóm \"%s\".",
+                displayMember,
+                StringUtils.hasText(memberEmail) ? memberEmail : "N/A",
+                displayGroup);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("userId", userId);
+        data.put("memberName", displayMember);
+        data.put("memberEmail", memberEmail);
+        data.put("workspaceId", workspaceId);
+        data.put("groupName", displayGroup);
+        if (StringUtils.hasText(actorEmail)) {
+            data.put("actorEmail", actorEmail);
+        }
+
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("Thành viên", displayMember);
+        if (StringUtils.hasText(memberEmail)) {
+            fields.put("Email", memberEmail);
+        }
+        fields.put("Nhóm", displayGroup);
+        if (StringUtils.hasText(actorEmail)) {
+            fields.put("Người bổ nhiệm", actorEmail);
+        }
+
+        CompletableFuture.runAsync(() -> {
+            for (ExternalIntegrationEntity entity : allActive) {
+                try {
+                    Map<String, Object> cfg = parseConfig(entity.getConfigJson());
+                    String targetUrl;
+                    String secret = null;
+                    String payload;
+                    if ("TELEGRAM".equalsIgnoreCase(entity.getProvider())) {
+                        String botToken = asString(cfg.get("apiToken"));
+                        String chatId = asString(cfg.get("channelName"));
+                        if (!StringUtils.hasText(botToken) || !StringUtils.hasText(chatId)) {
+                            continue;
+                        }
+                        targetUrl = buildTelegramSendMessageUrl(botToken, asString(cfg.get("apiBaseUrl")));
+                        payload = buildTelegramPayload(chatId, title, summary, fields);
+                    } else {
+                        targetUrl = asString(cfg.get("webhookUrl"));
+                        if (!StringUtils.hasText(targetUrl)) {
+                            continue;
+                        }
+                        secret = asString(cfg.get("secret"));
+                        payload = buildPayloadForProvider(
+                                entity.getProvider(),
+                                EVENT_MEMBER_JOINED_GROUP,
+                                title,
+                                summary,
+                                SLACK_COLOR_PUBLISHED,
+                                DISCORD_COLOR_GREEN,
+                                fields,
+                                data
+                        );
+                    }
+                    sendHttpWebhook(targetUrl, secret, payload);
+                } catch (Exception ex) {
+                    log.warn("[WebhookDispatcher] Lỗi gửi {} MEMBER_JOINED_GROUP: {}", entity.getProvider(), ex.getMessage());
+                }
+            }
+        });
     }
 
     private Long resolveWorkspaceIdForEvent(Long repositoryId, Long documentId) {

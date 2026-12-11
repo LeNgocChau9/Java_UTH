@@ -129,7 +129,8 @@ const NAV: NavItem[] = [
     roles: ["DEVELOPER", "STAFF", "MANAGER", "TECH_LEAD", "ADMIN"],
     children: [
       { href: "/nhat-ky-thay-doi", label: "Nhật ký thay đổi", roles: ["DEVELOPER", "STAFF", "MANAGER", "TECH_LEAD", "ADMIN"] },
-      { href: "/nhat-ky-he-thong", label: "Nhật ký kiểm toán", roles: ["TECH_LEAD", "ADMIN"] },
+      { href: "/nhat-ky-he-thong", label: "Nhật ký kiểm toán", roles: ["ADMIN"] },
+      { href: "/nhat-ky-chat-ai", label: "Nhật ký chat AI", roles: ["ADMIN"] },
     ],
   },
   {
@@ -259,7 +260,8 @@ function SidebarNavItem({
   const isActive =
     currentPath === item.href ||
     (visibleChildren?.some((c) => c.href === currentPath) ?? false);
-  const hasChildren = visibleChildren && visibleChildren.length > 0;
+  const hasMultipleChildren = Boolean(visibleChildren && visibleChildren.length > 1);
+  const singleChild = visibleChildren && visibleChildren.length === 1 ? visibleChildren[0] : null;
   const [open, setOpen] = useState(isActive);
 
   const baseClass =
@@ -267,7 +269,16 @@ function SidebarNavItem({
   const activeClass = "bg-[#eaf6ef] text-[#07543f] font-semibold border border-[#b8dec5]";
   const inactiveClass = "text-[#475569] hover:bg-[#edf5ef] hover:text-[#17231c]";
 
-  if (hasChildren) {
+  if (singleChild) {
+    return (
+      <Link href={singleChild.href} className={`${baseClass} ${isActive ? activeClass : inactiveClass}`}>
+        {item.icon}
+        {singleChild.label}
+      </Link>
+    );
+  }
+
+  if (hasMultipleChildren) {
     return (
       <div>
         <button
@@ -333,6 +344,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { ready, signedIn, user, roles, clearSession } = useSession();
   const pathname = usePathname();
   const router = useRouter();
+
+  useEffect(() => {
+    if (ready && !signedIn) {
+      router.replace("/login");
+    }
+  }, [ready, signedIn, router]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Desktop sidebar collapse state
   const [desktopSidebarHidden, setDesktopSidebarHidden] = useState(false);
@@ -997,6 +1014,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
     </aside>
   );
+
+  if (!ready || !signedIn) {
+    return <div className="min-h-dvh bg-[#f7faf8]" />;
+  }
 
   return (
     <div className="ld-app-shell" style={{ display: "flex", height: "100dvh", overflow: "hidden" }}>

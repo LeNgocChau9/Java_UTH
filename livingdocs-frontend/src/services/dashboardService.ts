@@ -31,6 +31,7 @@ export interface DashboardStats {
 export interface DashboardTrendItem {
   label: string;
   period: string;
+  weekStart?: string;
   createdDocs: number;
   approvedDocs: number;
   updatedDocs: number;
@@ -195,17 +196,18 @@ export const dashboardService = {
       }
 
       if (data && Array.isArray(data.points) && data.points.length > 0) {
-        const lastPoints = data.points.slice(-weeks);
-        return lastPoints.map((pt, index) => {
-          const isLast = index === lastPoints.length - 1;
+        const mapped = data.points.map((pt, index) => {
+          const isLast = index === data.points!.length - 1;
           const createdDocs = Number(pt.createdDocuments ?? 0);
           const approvedDocs = Number(pt.approvedDocuments ?? 0);
           const updatedDocs = createdDocs + Number(pt.updates ?? 0);
           const driftAlerts = Number(pt.alerts ?? 0);
           const coverageRate = Number(pt.coveragePercent ?? 0);
+          const period = formatWeekPeriod(pt.weekStart);
           return {
-            label: isLast ? `Tuần ${index + 1} (Hiện tại)` : `Tuần ${index + 1}`,
-            period: formatWeekPeriod(pt.weekStart),
+            label: isLast ? "Tuần này" : period,
+            period,
+            weekStart: pt.weekStart,
             createdDocs,
             approvedDocs,
             updatedDocs,
@@ -213,6 +215,18 @@ export const dashboardService = {
             coverageRate: Number.isFinite(coverageRate) ? Number(coverageRate.toFixed(1)) : 0,
           };
         });
+
+        const firstActiveIdx = mapped.findIndex(
+          (item) =>
+            item.createdDocs > 0 ||
+            item.approvedDocs > 0 ||
+            item.driftAlerts > 0 ||
+            item.updatedDocs > 0
+        );
+        if (firstActiveIdx >= 0) {
+          return mapped.slice(firstActiveIdx);
+        }
+        return mapped.slice(-4);
       }
 
       return [];

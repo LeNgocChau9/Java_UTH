@@ -66,12 +66,116 @@ public class ChatQueueService {
             formatTimestamp(rs.getTimestamp("created_at"))
     );
 
+    public void assertAiNotBlocked(Long userId) {
+        if (userId == null) return;
+        Boolean blocked = jdbcTemplate.query(
+                "SELECT COALESCE(ai_blocked, FALSE) FROM users WHERE user_id = ?",
+                rs -> rs.next() ? rs.getBoolean(1) : false,
+                userId
+        );
+        if (Boolean.TRUE.equals(blocked)) {
+            throw AuthenticationException.forbidden(
+                    "AI_ACCESS_BLOCKED",
+                    "Tài khoản của bạn đã bị quản trị viên khóa quyền sử dụng AI. Vui lòng liên hệ quản trị viên để được hỗ trợ."
+            );
+        }
+    }
+
+    public void recordDirectChatInteraction(Long userId,
+                                            Long workspaceId,
+                                            Long repositoryId,
+                                            String source,
+                                            String clientIp,
+                                            String userMessage,
+                                            String assistantReply,
+                                            String provider,
+                                            String model) {
+        try {
+            String safeSource = (source != null && !source.isBlank()) ? source : "DIRECT_CHAT";
+            String safeIp = (clientIp != null && !clientIp.isBlank()) ? clientIp : "unknown";
+            String q = userMessage != null ? userMessage.trim() : "";
+            String a = assistantReply != null ? assistantReply.trim() : "";
+            if (q.isEmpty()) return;
+
+            transactionTemplate.executeWithoutResult(status -> {
+                List<Long> existing = jdbcTemplate.query(
+                        """
+                            SELECT conversation_id
+                            FROM chat_conversations
+                            WHERE COALESCE(user_id, -1) = COALESCE(?, -1)
+                              AND source = ?
+                              AND COALESCE(client_ip, '') = ?
+                            ORDER BY updated_at DESC, conversation_id DESC
+                            LIMIT 1
+                        """,
+                        (rs, rowNum) -> rs.getLong("conversation_id"),
+                        userId,
+                        safeSource,
+                        safeIp
+                );
+                Long convId;
+                if (!existing.isEmpty()) {
+                    convId = existing.get(0);
+                    jdbcTemplate.update(
+                            "UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP WHERE conversation_id = ?",
+                            convId
+                    );
+                } else {
+                    convId = jdbcTemplate.queryForObject(
+                            """
+                                INSERT INTO chat_conversations (user_id, workspace_id, repository_id, title, client_ip, source)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                                RETURNING conversation_id
+                            """,
+                            Long.class,
+                            userId,
+                            workspaceId,
+                            repositoryId,
+                            summarizeText(q, 80),
+                            safeIp,
+                            safeSource
+                    );
+                }
+                jdbcTemplate.update(
+                        "INSERT INTO chat_messages (conversation_id, user_id, role, content, status, client_ip) VALUES (?, ?, 'USER', ?, 'COMPLETED', ?)",
+                        convId,
+                        userId,
+                        q,
+                        safeIp
+                );
+                if (!a.isEmpty()) {
+                    jdbcTemplate.update(
+                            "INSERT INTO chat_messages (conversation_id, user_id, role, content, provider, model, status, client_ip) VALUES (?, ?, 'ASSISTANT', ?, ?, ?, 'COMPLETED', ?)",
+                            convId,
+                            userId,
+                            a,
+                            provider,
+                            model,
+                            safeIp
+                    );
+                }
+            });
+        } catch (Exception ex) {
+            log.debug("[ChatQueueService] Không thể ghi log direct chat: {}", ex.getMessage());
+        }
+    }
+
     public ChatEnqueueResponse enqueueMessage(Long userId,
                                               Long workspaceId,
                                               Long conversationId,
                                               Long repositoryId,
                                               Long docId,
                                               String rawMessage) {
+        return enqueueMessage(userId, workspaceId, conversationId, repositoryId, docId, rawMessage, null);
+    }
+
+    public ChatEnqueueResponse enqueueMessage(Long userId,
+                                              Long workspaceId,
+                                              Long conversationId,
+                                              Long repositoryId,
+                                              Long docId,
+                                              String rawMessage,
+                                              String clientIp) {
         if (userId == null) {
             throw AuthenticationException.unauthorized("Vui lòng đăng nhập để gửi tin nhắn.");
         }
@@ -84,20 +188,21 @@ public class ChatQueueService {
         }
 
         return transactionTemplate.execute(status -> {
-            ResolvedConversation resolved = resolveOrCreateConversation(userId, workspaceId, conversationId, repositoryId, trimmed);
+            ResolvedConversation resolved = resolveOrCreateConversation(userId, workspaceId, conversationId, repositoryId, trimmed, clientIp);
             Long targetConversationId = resolved.conversationId();
             Long effectiveRepositoryId = resolved.repositoryId();
 
             List<Long> msgIds = jdbcTemplate.query(
                     """
-                        INSERT INTO chat_messages (conversation_id, user_id, role, content, status)
-                        VALUES (?, ?, 'USER', ?, 'COMPLETED')
+                        INSERT INTO chat_messages (conversation_id, user_id, role, content, status, client_ip)
+                        VALUES (?, ?, 'USER', ?, 'COMPLETED', ?)
                         RETURNING message_id
                     """,
                     (rs, rowNum) -> rs.getLong("message_id"),
                     targetConversationId,
                     userId,
-                    trimmed
+                    trimmed,
+                    clientIp
             );
             Long userMessageId = msgIds.get(0);
 
@@ -552,7 +657,8 @@ public class ChatQueueService {
                                                              Long workspaceId,
                                                              Long conversationId,
                                                              Long repositoryId,
-                                                             String firstMessage) {
+                                                             String firstMessage,
+                                                             String clientIp) {
         if (conversationId != null) {
             List<Map<String, Object>> convRows = jdbcTemplate.query(
                     "SELECT conversation_id, user_id, repository_id FROM chat_conversations WHERE conversation_id = ?",
@@ -587,7 +693,8 @@ public class ChatQueueService {
                 );
             }
             jdbcTemplate.update(
-                    "UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP WHERE conversation_id = ?",
+                    "UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP, client_ip = COALESCE(?, client_ip) WHERE conversation_id = ?",
+                    clientIp,
                     conversationId
             );
             return new ResolvedConversation(conversationId, repositoryId != null ? repositoryId : existingRepoId);
@@ -621,7 +728,8 @@ public class ChatQueueService {
         if (!existing.isEmpty()) {
             Long foundId = existing.get(0);
             jdbcTemplate.update(
-                    "UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP WHERE conversation_id = ?",
+                    "UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP, client_ip = COALESCE(?, client_ip) WHERE conversation_id = ?",
+                    clientIp,
                     foundId
             );
             return new ResolvedConversation(foundId, repositoryId);
@@ -630,15 +738,16 @@ public class ChatQueueService {
         String title = summarizeText(firstMessage, 80);
         List<Long> created = jdbcTemplate.query(
                 """
-                    INSERT INTO chat_conversations (user_id, workspace_id, repository_id, title)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO chat_conversations (user_id, workspace_id, repository_id, title, client_ip, source)
+                    VALUES (?, ?, ?, ?, ?, 'ZAZA_CHAT')
                     RETURNING conversation_id
                 """,
                 (rs, rowNum) -> rs.getLong("conversation_id"),
                 userId,
                 workspaceId,
                 repositoryId,
-                title
+                title,
+                clientIp
         );
         return new ResolvedConversation(created.get(0), repositoryId);
     }

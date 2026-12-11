@@ -418,6 +418,14 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS rejection_reason TEXT");
         execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS approved_by BIGINT");
         execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP WITH TIME ZONE");
+        execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_blocked BOOLEAN NOT NULL DEFAULT FALSE");
+        execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_warning_message TEXT");
+        execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_warned_at TIMESTAMP WITH TIME ZONE");
+        execQuietly("ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS client_ip VARCHAR(100)");
+        execQuietly("ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS source VARCHAR(40) NOT NULL DEFAULT 'ZAZA_CHAT'");
+        execQuietly("ALTER TABLE chat_conversations ALTER COLUMN user_id DROP NOT NULL");
+        execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS client_ip VARCHAR(100)");
+        execQuietly("ALTER TABLE chat_messages ALTER COLUMN user_id DROP NOT NULL");
 
         // 2. Tenant workspace_id columns on domain tables
         execQuietly("ALTER TABLE doc_collections ADD COLUMN IF NOT EXISTS workspace_id BIGINT NOT NULL DEFAULT 1");

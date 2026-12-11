@@ -177,4 +177,69 @@ export const aiChatService = {
     );
     return res.data;
   },
+
+  async listAdminChatLogs(search = "", limit = 100): Promise<AdminChatSessionLog[]> {
+    const res = await apiClient.get<AdminChatSessionLog[]>("/api/v1/admin/ai-chat-logs", {
+      params: { search, limit },
+    });
+    return res.data;
+  },
+
+  async getAdminChatSessionMessages(conversationId: number): Promise<AdminChatMessageLog[]> {
+    const res = await apiClient.get<AdminChatMessageLog[]>(
+      `/api/v1/admin/ai-chat-logs/${conversationId}/messages`
+    );
+    return res.data;
+  },
+
+  async warnChatUser(userId: number, reason: string): Promise<{ success: boolean }> {
+    const res = await apiClient.post<{ success: boolean }>(
+      `/api/v1/admin/ai-chat-logs/users/${userId}/warn`,
+      { reason }
+    );
+    return res.data;
+  },
+
+  async toggleUserAiLock(
+    userId: number,
+    blocked: boolean,
+    reason?: string
+  ): Promise<{ success: boolean; aiBlocked: boolean }> {
+    const res = await apiClient.post<{ success: boolean; aiBlocked: boolean }>(
+      `/api/v1/admin/ai-chat-logs/users/${userId}/toggle-ai-lock`,
+      { blocked, reason }
+    );
+    return res.data;
+  },
 };
+
+export interface AdminChatSessionLog {
+  conversationId: number;
+  userId: number | null;
+  userEmail: string | null;
+  userName: string | null;
+  userRole: string;
+  aiBlocked: boolean;
+  aiWarningMessage: string | null;
+  clientIp: string;
+  source: string;
+  title: string | null;
+  messageCount: number;
+  lastQuestion: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface AdminChatMessageLog {
+  messageId: number;
+  conversationId: number;
+  userId: number | null;
+  role: string;
+  content: string;
+  queryMode: string | null;
+  provider: string | null;
+  model: string | null;
+  status: string;
+  clientIp: string | null;
+  createdAt: string | null;
+}

@@ -83,7 +83,7 @@ export default function DashboardPage() {
         documentService.getDocuments().catch(() => [] as DocumentItem[]),
         apiClient.get<DriftAlertSummary[]>("/api/drift-alerts").then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => [] as DriftAlertSummary[]),
         dashboardService.getStats().catch(() => null),
-        dashboardService.getTrend(undefined, 8).catch(() => [] as DashboardTrendItem[]),
+        dashboardService.getTrend(undefined, 52).catch(() => [] as DashboardTrendItem[]),
         canViewStaffQueue
           ? reviewService.getStaffQueue().catch(() => [] as ReviewQueueItem[])
           : Promise.resolve([] as ReviewQueueItem[]),
@@ -164,11 +164,6 @@ export default function DashboardPage() {
             Làm mới
           </button>
         </div>
-
-        <section className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-          <h2 className="mb-4 text-sm font-bold text-slate-900">Xu hướng theo tuần</h2>
-          <WeeklyTrendChart items={trend} />
-        </section>
 
         {/* 2. 4 THẺ CHỈ SỐ CỐT LÕI (DỮ LIỆU THẬT - THIẾT KẾ RIÊNG CHO STAFF HOẶC CHUNG) */}
         {isStaff ? (
@@ -413,7 +408,13 @@ export default function DashboardPage() {
         </div>
         )}
 
-        {/* 3. KHU VỰC DỮ LIỆU CHÍNH: TÀI LIỆU KỸ THUẬT & KHO LƯU TRỮ */}
+        {/* 3. BIỂU ĐỒ XU HƯỚNG THEO TUẦN */}
+        <section className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <h2 className="mb-4 text-sm font-bold text-slate-900">Xu hướng theo tuần</h2>
+          <WeeklyTrendChart items={trend} />
+        </section>
+
+        {/* 4. KHU VỰC DỮ LIỆU CHÍNH: TÀI LIỆU KỸ THUẬT & KHO LƯU TRỮ */}
         <div className="space-y-6">
           {/* Khối 1: Danh sách tài liệu kỹ thuật gần đây */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">

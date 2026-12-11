@@ -39,7 +39,7 @@ export const NAV_ITEMS: NavItem[] = [
   { role: "TECH_LEAD", href: "/cai-dat", label: "Cài đặt", icon: "settings" },
   { role: "ADMIN", href: "/nhat-ky-thay-doi", label: "Nhật ký thay đổi", icon: "history" },
   { role: "ADMIN", href: "/nhat-ky-he-thong", label: "Nhật ký kiểm toán", icon: "history" },
-  { role: "TECH_LEAD", href: "/nhat-ky-he-thong", label: "Nhật ký kiểm toán", icon: "history" },
+  { role: "ADMIN", href: "/nhat-ky-chat-ai", label: "Nhật ký chat AI", icon: "history" },
   { role: "DEVELOPER", href: "/cai-dat", label: "Cài đặt", icon: "settings" },
   { role: "ADMIN", href: "/quan-tri-nguoi-dung", label: "Quản trị người dùng", icon: "users" },
   { role: "ADMIN", href: "/co-so-tri-thuc", label: "Context AI Repository", icon: "files" },

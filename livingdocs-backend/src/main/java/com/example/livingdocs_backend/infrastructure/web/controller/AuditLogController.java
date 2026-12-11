@@ -23,7 +23,7 @@ import java.util.List;
 @RequestMapping("/api/audit-logs")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "BearerAuth")
-@PreAuthorize("hasAnyRole('TECH_LEAD','ADMIN')")
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "Audit logs", description = "Nhật ký kiểm toán cho Quản trị viên và Trưởng nhóm kỹ thuật")
 public class AuditLogController {
 

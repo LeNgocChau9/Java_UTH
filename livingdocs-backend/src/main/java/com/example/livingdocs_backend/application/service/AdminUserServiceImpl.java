@@ -9,6 +9,7 @@ import com.example.livingdocs_backend.domain.model.AuditAction;
 import com.example.livingdocs_backend.domain.model.RoleType;
 import com.example.livingdocs_backend.domain.model.User;
 import com.example.livingdocs_backend.domain.repository.UserRepositoryPort;
+import com.example.livingdocs_backend.infrastructure.notification.ExternalIntegrationWebhookDispatcher;
 import com.example.livingdocs_backend.infrastructure.persistence.entity.GitHubConnectionEntity;
 import com.example.livingdocs_backend.infrastructure.persistence.entity.PasswordResetRequestEntity;
 import com.example.livingdocs_backend.infrastructure.persistence.entity.WorkspaceEntity;
@@ -48,6 +49,12 @@ public class AdminUserServiceImpl implements AdminUserServicePort {
 
     @Autowired(required = false)
     private SpringDataGitHubConnectionRepository gitHubConnectionRepository;
+
+    @Autowired(required = false)
+    private NotificationService notificationService;
+
+    @Autowired(required = false)
+    private ExternalIntegrationWebhookDispatcher externalIntegrationWebhookDispatcher;
 
     @Override
     public List<AdminUserResponse> listUsers() {
@@ -245,6 +252,35 @@ public class AdminUserServiceImpl implements AdminUserServicePort {
                     "Admin (" + actorEmail + ") đổi doanh nghiệp cho " + user.getEmail()
                             + ": " + oldEnterpriseName + " -> " + newEnterpriseName
             );
+        }
+
+        if (targetEnterprise != null) {
+            String groupName = targetEnterprise.getName() != null ? targetEnterprise.getName() : "Nhóm #" + enterpriseId;
+            if (notificationService != null) {
+                try {
+                    notificationService.createNotification(
+                            userId,
+                            enterpriseId,
+                            "MEMBER_JOINED_GROUP",
+                            "Bạn đã được bổ nhiệm vào nhóm " + groupName,
+                            "Quản trị viên (" + actorEmail + ") đã thêm bạn vào nhóm " + groupName + ".",
+                            "WORKSPACE",
+                            enterpriseId
+                    );
+                } catch (Exception ex) {
+                    log.debug("[AdminUserService] Không thể tạo bell notification: {}", ex.getMessage());
+                }
+            }
+            if (externalIntegrationWebhookDispatcher != null) {
+                externalIntegrationWebhookDispatcher.dispatchMemberJoinedGroup(
+                        userId,
+                        user.getFullName(),
+                        user.getEmail(),
+                        enterpriseId,
+                        groupName,
+                        actorEmail
+                );
+            }
         }
 
         return toResponse(userRepositoryPort.findById(userId).orElse(user), null);

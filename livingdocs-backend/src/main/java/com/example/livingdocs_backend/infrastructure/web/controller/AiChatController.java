@@ -81,9 +81,11 @@ public class AiChatController {
     @PostMapping("/chat/messages")
     public ResponseEntity<ChatEnqueueResponse> enqueueChatMessage(
             @RequestBody(required = false) ChatMessageEnqueueRequest request,
-            @AuthenticationPrincipal UserPrincipal principal
+            @AuthenticationPrincipal UserPrincipal principal,
+            HttpServletRequest httpRequest
     ) {
         UserPrincipal actor = requireAuthenticatedPrincipal(principal);
+        chatQueueService.assertAiNotBlocked(actor.getUserId());
         if (request == null || request.message() == null || request.message().trim().isEmpty()) {
             throw new IllegalArgumentException("Nội dung tin nhắn không được để trống.");
         }
@@ -124,7 +126,8 @@ public class AiChatController {
                 request.conversationId(),
                 request.repositoryId(),
                 request.docId(),
-                trimmed
+                trimmed,
+                extractClientIp(httpRequest)
         );
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
     }
@@ -237,6 +240,12 @@ public class AiChatController {
                 ? generalChatAssistantService
                 : new GeneralChatAssistantService(restClient, jdbcTemplate, aiRuntimeConfigService, geminiDirectClient);
 
+        UserPrincipal actor = (isAuthenticated && auth.getPrincipal() instanceof UserPrincipal p) ? p : null;
+        if (actor != null) {
+            chatQueueService.assertAiNotBlocked(actor.getUserId());
+        }
+        String clientIp = extractClientIp(httpRequest);
+
         // Khách ngoài Landing Page (chưa đăng nhập hoặc gửi từ chế độ landingPublicMode):
         // chặn theo IP/Proxy/Cookie tối đa 3 câu & chỉ trả lời theo Context AI Public
         boolean landingPublicMode = Boolean.TRUE.equals(payload.get("landingPublicMode"));
@@ -253,9 +262,32 @@ public class AiChatController {
                 }
                 Map<String, Object> res = new HashMap<>(assistant.answerLandingPageChat(message));
                 res.put("remainingQuestions", guard.remaining());
+                chatQueueService.recordDirectChatInteraction(
+                        actor != null ? actor.getUserId() : null,
+                        actor != null ? actor.getEffectiveWorkspaceId() : null,
+                        null,
+                        "PUBLIC_LANDING",
+                        clientIp,
+                        message,
+                        String.valueOf(res.getOrDefault("reply", "")),
+                        String.valueOf(res.getOrDefault("provider", "gemini")),
+                        String.valueOf(res.getOrDefault("model", "Gehihi AI"))
+                );
                 return ResponseEntity.ok(res);
             }
-            return ResponseEntity.ok(assistant.answerLandingPageChat(message));
+            Map<String, Object> res = assistant.answerLandingPageChat(message);
+            chatQueueService.recordDirectChatInteraction(
+                    actor != null ? actor.getUserId() : null,
+                    actor != null ? actor.getEffectiveWorkspaceId() : null,
+                    null,
+                    "PUBLIC_LANDING",
+                    clientIp,
+                    message,
+                    String.valueOf(res.getOrDefault("reply", "")),
+                    String.valueOf(res.getOrDefault("provider", "gemini")),
+                    String.valueOf(res.getOrDefault("model", "Gehihi AI"))
+            );
+            return ResponseEntity.ok(res);
         }
 
         Long scopedWorkspaceId = null;
@@ -270,7 +302,7 @@ public class AiChatController {
             }
         }
 
-        return ResponseEntity.ok(assistant.answerGeneralChat(
+        Map<String, Object> result = assistant.answerGeneralChat(
                 payload,
                 message,
                 scopedWorkspaceId,
@@ -278,7 +310,33 @@ public class AiChatController {
                 docId,
                 allowRagQuery,
                 false
-        ));
+        );
+        chatQueueService.recordDirectChatInteraction(
+                actor != null ? actor.getUserId() : null,
+                scopedWorkspaceId != null ? scopedWorkspaceId : (actor != null ? actor.getEffectiveWorkspaceId() : null),
+                repositoryId,
+                (repositoryId != null || docId != null) ? "RAG_HUB" : "DIRECT_CHAT",
+                clientIp,
+                message,
+                String.valueOf(result.getOrDefault("reply", "")),
+                String.valueOf(result.getOrDefault("provider", "gemini")),
+                String.valueOf(result.getOrDefault("model", "ZAZA AI"))
+        );
+        return ResponseEntity.ok(result);
+    }
+
+    private String extractClientIp(HttpServletRequest request) {
+        if (request == null) return "unknown";
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            return xff.split(",")[0].trim();
+        }
+        String realIp = request.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        String remote = request.getRemoteAddr();
+        return (remote != null && !remote.isBlank()) ? remote : "unknown";
     }
 
     private UserPrincipal requireAuthenticatedPrincipal(UserPrincipal principal) {

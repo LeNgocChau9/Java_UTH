@@ -58,6 +58,16 @@ public class UserEntity {
     @Column(name = "approved_at")
     private Instant approvedAt;
 
+    @Column(name = "ai_blocked", nullable = false)
+    @Builder.Default
+    private Boolean aiBlocked = false;
+
+    @Column(name = "ai_warning_message", columnDefinition = "TEXT")
+    private String aiWarningMessage;
+
+    @Column(name = "ai_warned_at")
+    private Instant aiWarnedAt;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;
