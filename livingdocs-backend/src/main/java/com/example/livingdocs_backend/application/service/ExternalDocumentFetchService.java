@@ -95,6 +95,198 @@ public class ExternalDocumentFetchService {
         };
     }
 
+    public record DiagramImageRef(
+            String sectionTitle,
+            String imageUrl,
+            String altText,
+            Map<String, String> headers
+    ) {
+    }
+
+    public record FetchedExternalDocument(
+            String markdownContent,
+            List<DiagramImageRef> images
+    ) {
+    }
+
+    /**
+     * Tải tài liệu ngoài giữ nguyên cả nội dung chữ (Markdown) lẫn danh sách ảnh sơ đồ (Google Docs HTML / Confluence Storage).
+     */
+    public FetchedExternalDocument fetchContentWithDiagrams(String sourceType, String sourceUrlOrId) {
+        String type = StringUtils.hasText(sourceType) ? sourceType.trim().toUpperCase(Locale.ROOT) : "MARKDOWN";
+        String input = sourceUrlOrId != null ? sourceUrlOrId.trim() : "";
+        if (!StringUtils.hasText(input)) {
+            throw new IllegalArgumentException("URL hoặc ID tài liệu nguồn không được để trống");
+        }
+
+        if ("GOOGLE_DOCS".equals(type)) {
+            String txtUrl = resolveGoogleDocsExportUrl(input);
+            String htmlUrl = txtUrl.replace("format=txt", "format=html");
+            try {
+                HttpResponse<String> resp = executeGet(htmlUrl, Map.of(
+                        "Accept", "text/html, */*",
+                        "User-Agent", "LivingDocs-MCP-Importer/1.0"
+                ));
+                if (resp.statusCode() >= 200 && resp.statusCode() < 300 && StringUtils.hasText(resp.body())) {
+                    String html = resp.body();
+                    String lower = html.toLowerCase(Locale.ROOT);
+                    if (!lower.contains("accounts.google.com") && !lower.contains("servicelogin")) {
+                        List<DiagramImageRef> imgs = extractHtmlImages(html, Map.of("User-Agent", "LivingDocs-MCP-Importer/1.0"));
+                        String md = htmlToMarkdown(html);
+                        if (StringUtils.hasText(md)) {
+                            return new FetchedExternalDocument(md, imgs);
+                        }
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("[ExternalDocFetch] Fallback sang Google Docs txt: {}", ex.getMessage());
+            }
+            return new FetchedExternalDocument(fetchGoogleDocsPublic(input), List.of());
+        }
+
+        if ("CONFLUENCE".equals(type)) {
+            Map<String, Object> confluenceCfg = getIntegrationConfig("CONFLUENCE");
+            String apiBaseUrl = asString(confluenceCfg.get("apiBaseUrl"));
+            String apiToken = asString(confluenceCfg.get("apiToken"));
+            if (!StringUtils.hasText(apiToken)) {
+                apiToken = asString(confluenceCfg.get("secret"));
+            }
+            String targetUrl = resolveConfluenceApiUrl(input, apiBaseUrl);
+            Map<String, String> headers = buildConfluenceHeaders(apiToken);
+            HttpResponse<String> response = executeGet(targetUrl, headers);
+            ensureSuccess(response, "Confluence", targetUrl);
+            String body = response.body() != null ? response.body().trim() : "";
+            if (body.startsWith("{")) {
+                try {
+                    JsonNode root = objectMapper.readTree(body);
+                    String title = root.path("title").asText("");
+                    String storageHtml = root.path("body").path("storage").path("value").asText("");
+                    String pageId = root.path("id").asText(extractConfluencePageId(input));
+                    String originBase = resolveOriginBase(targetUrl);
+                    List<DiagramImageRef> imgs = extractConfluenceImages(storageHtml, originBase, pageId, headers);
+                    String md = (StringUtils.hasText(title) ? "# " + title + "\n\n" : "") + htmlToMarkdown(storageHtml);
+                    return new FetchedExternalDocument(md.trim(), imgs);
+                } catch (Exception ex) {
+                    log.debug("[ExternalDocFetch] Lỗi đọc Confluence storage images: {}", ex.getMessage());
+                }
+            }
+            String fallbackMd = fetchConfluence(input);
+            return new FetchedExternalDocument(fallbackMd, extractHtmlImages(fallbackMd, headers));
+        }
+
+        String md = fetchContent(type, input);
+        return new FetchedExternalDocument(md, List.of());
+    }
+
+    public byte[] downloadDiagramImage(DiagramImageRef ref) {
+        if (ref == null || !StringUtils.hasText(ref.imageUrl())) {
+            return null;
+        }
+        try {
+            if (ref.imageUrl().startsWith("data:image/")) {
+                int comma = ref.imageUrl().indexOf(',');
+                if (comma > 0) {
+                    byte[] decoded = Base64.getDecoder().decode(ref.imageUrl().substring(comma + 1));
+                    return decoded.length <= 2 * 1024 * 1024 ? decoded : null;
+                }
+                return null;
+            }
+            URI uri = URI.create(ref.imageUrl());
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+            if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                return null;
+            }
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(uri)
+                    .timeout(Duration.ofSeconds(12))
+                    .GET();
+            if (ref.headers() != null) {
+                ref.headers().forEach(builder::header);
+            }
+            HttpResponse<byte[]> resp = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
+                return resp.body().length <= 2 * 1024 * 1024 ? resp.body() : null;
+            }
+        } catch (Exception ex) {
+            log.debug("[ExternalDocFetch] Không tải được ảnh sơ đồ {}: {}", ref.imageUrl(), ex.getMessage());
+        }
+        return null;
+    }
+
+    private Map<String, String> buildConfluenceHeaders(String apiToken) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Accept", "application/json, text/plain, text/html");
+        headers.put("User-Agent", "LivingDocs-MCP-Importer/1.0");
+        if (StringUtils.hasText(apiToken)) {
+            if (apiToken.contains(":") && !apiToken.startsWith("Basic ") && !apiToken.startsWith("Bearer ")) {
+                String encoded = Base64.getEncoder().encodeToString(apiToken.getBytes(StandardCharsets.UTF_8));
+                headers.put("Authorization", "Basic " + encoded);
+            } else if (!apiToken.startsWith("Basic ") && !apiToken.startsWith("Bearer ")) {
+                headers.put("Authorization", "Bearer " + apiToken);
+            } else {
+                headers.put("Authorization", apiToken);
+            }
+        }
+        return headers;
+    }
+
+    private String resolveOriginBase(String url) {
+        try {
+            URI u = URI.create(url);
+            String prefix = url.contains("/wiki/") ? "/wiki" : "";
+            return u.getScheme() + "://" + u.getAuthority() + prefix;
+        } catch (Exception ex) {
+            return "";
+        }
+    }
+
+    private List<DiagramImageRef> extractHtmlImages(String html, Map<String, String> headers) {
+        if (!StringUtils.hasText(html)) return List.of();
+        List<DiagramImageRef> list = new ArrayList<>();
+        Pattern imgPattern = Pattern.compile("(?is)<img[^>]+src=[\"']([^\"']+)[\"'][^>]*>");
+        Pattern altPattern = Pattern.compile("(?is)alt=[\"']([^\"']*)[\"']");
+        Matcher m = imgPattern.matcher(html);
+        int idx = 0;
+        while (m.find() && list.size() < 8) {
+            String src = m.group(1).trim();
+            if (src.isEmpty()) continue;
+            Matcher am = altPattern.matcher(m.group(0));
+            String alt = am.find() ? am.group(1).trim() : ("Sơ đồ #" + (++idx));
+            String section = findNearestHeadingBefore(html, m.start());
+            list.add(new DiagramImageRef(section, src, alt, headers));
+        }
+        return list;
+    }
+
+    private List<DiagramImageRef> extractConfluenceImages(String storageHtml, String originBase, String pageId, Map<String, String> headers) {
+        if (!StringUtils.hasText(storageHtml)) return List.of();
+        List<DiagramImageRef> list = new ArrayList<>(extractHtmlImages(storageHtml, headers));
+        Pattern attPattern = Pattern.compile("(?is)<ri:attachment[^>]+ri:filename=[\"']([^\"']+)[\"'][^>]*/?>");
+        Matcher m = attPattern.matcher(storageHtml);
+        while (m.find() && list.size() < 8) {
+            String filename = m.group(1).trim();
+            if (StringUtils.hasText(originBase) && StringUtils.hasText(pageId)) {
+                String url = originBase + "/download/attachments/" + pageId + "/" + filename.replace(" ", "%20");
+                String section = findNearestHeadingBefore(storageHtml, m.start());
+                list.add(new DiagramImageRef(section, url, filename, headers));
+            }
+        }
+        return list;
+    }
+
+    private String findNearestHeadingBefore(String html, int pos) {
+        String before = html.substring(Math.max(0, pos - 3000), pos);
+        Matcher hm = Pattern.compile("(?is)<h[1-4][^>]*>(.*?)</h[1-4]>").matcher(before);
+        String lastHeading = "Tổng quan / Mở đầu";
+        while (hm.find()) {
+            String clean = hm.group(1).replaceAll("(?s)<[^>]+>", "").trim();
+            if (!clean.isEmpty()) {
+                lastHeading = clean;
+            }
+        }
+        return lastHeading;
+    }
+
     public String fetchGitHubRaw(String url) {
         String rawUrl = convertGitHubBlobToRaw(url);
         HttpResponse<String> response = executeGet(rawUrl, Map.of(

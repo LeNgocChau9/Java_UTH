@@ -431,6 +431,28 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         execQuietly("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS violation_reason VARCHAR(255)");
         execQuietly("ALTER TABLE chat_messages ALTER COLUMN user_id DROP NOT NULL");
 
+        execQuietly("""
+            CREATE TABLE IF NOT EXISTS diagram_image_cache (
+                image_sha256 VARCHAR(64) PRIMARY KEY,
+                source_url VARCHAR(1024),
+                mime_type VARCHAR(60),
+                summary_text TEXT NOT NULL,
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """);
+
+        execQuietly("""
+            CREATE TABLE IF NOT EXISTS external_doc_sync_cache (
+                cache_id BIGSERIAL PRIMARY KEY,
+                document_id BIGINT NOT NULL UNIQUE,
+                commit_sha VARCHAR(64),
+                content_hash VARCHAR(64) NOT NULL,
+                image_hashes_json TEXT,
+                suggestions_json TEXT NOT NULL,
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """);
+
         // 2. Tenant workspace_id columns on domain tables
         execQuietly("ALTER TABLE doc_collections ADD COLUMN IF NOT EXISTS workspace_id BIGINT NOT NULL DEFAULT 1");
         execQuietly("ALTER TABLE ci_tokens ADD COLUMN IF NOT EXISTS workspace_id BIGINT NOT NULL DEFAULT 1");

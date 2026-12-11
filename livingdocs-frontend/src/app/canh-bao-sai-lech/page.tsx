@@ -287,6 +287,34 @@ function CanhBaoSaiLechContent() {
   const [ignoringId, setIgnoringId] = useState<number | null>(null);
   const [copiedCodeSide, setCopiedCodeSide] = useState<"old" | "new" | null>(null);
   const [fullscreenPane, setFullscreenPane] = useState<"doc" | "code" | null>(null);
+  const [externalSyncResult, setExternalSyncResult] = useState<{
+    documentId: number;
+    title: string;
+    sourceType: string;
+    sourceUrl?: string | null;
+    cachedHit: boolean;
+    totalSections: number;
+    sentSections: number;
+    estimatedSavedPercent: number;
+    summary: string;
+    suggestions: Array<{
+      action: string;
+      section: string;
+      codeTrigger: string;
+      originalSnippet: string;
+      suggestedContent: string;
+      reason: string;
+    }>;
+    diagrams: Array<{
+      section: string;
+      altText: string;
+      sha256: string;
+      fromCache: boolean;
+      summary: string;
+    }>;
+  } | null>(null);
+  const [loadingExternalSync, setLoadingExternalSync] = useState(false);
+  const [copiedPatchIdx, setCopiedPatchIdx] = useState<number | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
 
@@ -535,6 +563,71 @@ function CanhBaoSaiLechContent() {
       null
     );
   }, [alerts, selectedAlertId, filteredAlerts]);
+
+  useEffect(() => {
+    const docId = selectedAlert?.documentId;
+    if (!docId) {
+      setExternalSyncResult(null);
+      return;
+    }
+    let active = true;
+    apiClient
+      .get<any>(`/api/drift-alerts/external-sync-cache/${docId}`)
+      .then((res) => {
+        if (!active) return;
+        if (res.data && res.data.documentId) {
+          setExternalSyncResult(res.data);
+        } else {
+          setExternalSyncResult(null);
+        }
+      })
+      .catch(() => {
+        if (active) setExternalSyncResult(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedAlert?.documentId]);
+
+  const handleAnalyzeExternalDoc = async (forceRefresh = true) => {
+    if (!selectedAlert?.documentId) return;
+    setLoadingExternalSync(true);
+    try {
+      const codeSnippet = [
+        selectedAlert.codeDiff?.fileName ? `File: ${selectedAlert.codeDiff.fileName}` : "",
+        selectedAlert.codeDiff?.oldCode ? `--- Old ---\n${selectedAlert.codeDiff.oldCode}` : "",
+        selectedAlert.codeDiff?.newCode ? `+++ New +++\n${selectedAlert.codeDiff.newCode}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const res = await apiClient.post<any>("/api/drift-alerts/external-sync-analyze", {
+        documentId: selectedAlert.documentId,
+        commitSha: selectedAlert.pr?.branch || undefined,
+        codeDiff: codeSnippet,
+        forceRefresh,
+      });
+      if (res.data?.documentId) {
+        setExternalSyncResult(res.data);
+      }
+      setSuccessToast({
+        show: true,
+        title: "Đã đối chiếu tài liệu & sơ đồ!",
+        message: res.data?.cachedHit
+          ? "Dùng kết quả cache SHA-256 (0 token)."
+          : `Đã lọc ${res.data?.sentSections ?? 0}/${res.data?.totalSections ?? 0} mục (tiết kiệm ~${res.data?.estimatedSavedPercent ?? 0}% token).`,
+      });
+      setTimeout(() => setSuccessToast((prev) => ({ ...prev, show: false })), 4500);
+    } catch (err: any) {
+      setSuccessToast({
+        show: true,
+        title: "Chưa thể đối chiếu tài liệu ngoài",
+        message: err?.response?.data?.message || "Kiểm tra link Google Docs / Confluence hoặc quota AI.",
+      });
+      setTimeout(() => setSuccessToast((prev) => ({ ...prev, show: false })), 4500);
+    } finally {
+      setLoadingExternalSync(false);
+    }
+  };
 
   // Sinh danh sách các cặp dòng diff đối chiếu song song chuẩn GitHub
   const docDiffPairs = useMemo(() => {
@@ -2474,6 +2567,36 @@ function CanhBaoSaiLechContent() {
                           )}
                         </button>
                       )}
+                      {selectedAlert.documentId && (
+                        <button
+                          type="button"
+                          disabled={loadingExternalSync}
+                          onClick={() => void handleAnalyzeExternalDoc(true)}
+                          className="ld-btn ld-btn-secondary ld-btn-sm"
+                          title="Kéo Google Docs / Confluence mới nhất, lọc theo mục lục (tiết kiệm ~90% token) & băm SHA-256 sơ đồ SRS"
+                          style={{
+                            gap: 6,
+                            fontSize: 12,
+                            padding: "6px 12px",
+                            fontWeight: 600,
+                            background: "#f0fdf4",
+                            border: "1px solid #86efac",
+                            color: "#065f46",
+                          }}
+                        >
+                          {loadingExternalSync ? (
+                            <>
+                              <RefreshCw size={13} className="animate-spin" />
+                              Đang đối chiếu...
+                            </>
+                          ) : (
+                            <>
+                              <Layers size={13} />
+                              Đối chiếu GG Docs / Confluence
+                            </>
+                          )}
+                        </button>
+                      )}
                       {/* Nút 1: Chấp nhận đề xuất */}
                       {isAlertActionable(selectedAlert.status) && (
                         <button
@@ -3140,6 +3263,146 @@ function CanhBaoSaiLechContent() {
                   )}
                 </div>
               </div>
+
+              {externalSyncResult && externalSyncResult.documentId === selectedAlert.documentId && (
+                <div
+                  style={{
+                    marginTop: 16,
+                    borderRadius: 12,
+                    border: "1px solid #cbd5e1",
+                    background: "#ffffff",
+                    padding: 16,
+                  }}
+                >
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                        Đề xuất chỉnh sửa từng mục ({externalSyncResult.sourceType || "Tài liệu"})
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: externalSyncResult.cachedHit ? "#f1f5f9" : "#ecfdf5",
+                          color: externalSyncResult.cachedHit ? "#475569" : "#047857",
+                          border: "1px solid #d1fae5",
+                        }}
+                      >
+                        {externalSyncResult.cachedHit
+                          ? "Cache SHA-256 (0 token)"
+                          : `Tiết kiệm ~${externalSyncResult.estimatedSavedPercent}% token (${externalSyncResult.sentSections}/${externalSyncResult.totalSections} mục)`}
+                      </span>
+                    </div>
+                    {externalSyncResult.sourceUrl && (
+                      <a
+                        href={externalSyncResult.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ fontSize: 12, fontWeight: 600, color: "#0284c7", display: "inline-flex", alignItems: "center", gap: 4 }}
+                      >
+                        Mở tài liệu gốc <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+
+                  <p style={{ fontSize: 12.5, color: "#334155", marginBottom: 12, lineHeight: 1.5 }}>
+                    {externalSyncResult.summary}
+                  </p>
+
+                  {externalSyncResult.suggestions && externalSyncResult.suggestions.length > 0 && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      {externalSyncResult.suggestions.map((s, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            borderRadius: 10,
+                            border: "1px solid #e2e8f0",
+                            background: "#f8fafc",
+                            padding: 12,
+                          }}
+                        >
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  borderRadius: 4,
+                                  background: s.action === "INSERT_AFTER" ? "#dbeafe" : s.action === "UPDATE_DIAGRAM" ? "#ffedd5" : "#dcfce7",
+                                  color: s.action === "INSERT_AFTER" ? "#1d4ed8" : s.action === "UPDATE_DIAGRAM" ? "#c2410c" : "#047857",
+                                }}
+                              >
+                                {s.action === "INSERT_AFTER" ? "THÊM MỚI" : s.action === "UPDATE_DIAGRAM" ? "CẬP NHẬT SƠ ĐỒ" : "THAY THẾ"}
+                              </span>
+                              <span style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
+                                Mục: {s.section}
+                              </span>
+                              {s.codeTrigger && (
+                                <span style={{ fontSize: 11, fontFamily: "monospace", color: "#64748b" }}>
+                                  ({s.codeTrigger})
+                                </span>
+                              )}
+                            </div>
+                            {s.suggestedContent && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(s.suggestedContent);
+                                  setCopiedPatchIdx(idx);
+                                  setTimeout(() => setCopiedPatchIdx(null), 2000);
+                                }}
+                                className="ld-btn ld-btn-secondary ld-btn-xs"
+                                style={{ fontSize: 11, gap: 4 }}
+                              >
+                                <Check size={12} />
+                                {copiedPatchIdx === idx ? "Đã chép" : "Chép đoạn mới"}
+                              </button>
+                            )}
+                          </div>
+
+                          {s.originalSnippet && (
+                            <div style={{ marginBottom: 6, padding: "6px 10px", borderRadius: 6, background: "#fef2f2", border: "1px solid #fecaca", fontSize: 12, color: "#991b1b", whiteSpace: "pre-wrap" }}>
+                              <strong>Đoạn cũ:</strong> {s.originalSnippet}
+                            </div>
+                          )}
+                          {s.suggestedContent && (
+                            <div style={{ marginBottom: 6, padding: "6px 10px", borderRadius: 6, background: "#ecfdf5", border: "1px solid #a7f3d0", fontSize: 12, color: "#065f46", whiteSpace: "pre-wrap" }}>
+                              <strong>Gợi ý mới:</strong> {s.suggestedContent}
+                            </div>
+                          )}
+                          {s.reason && (
+                            <div style={{ fontSize: 11.5, color: "#475569" }}>
+                              Lý do: {s.reason}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {externalSyncResult.diagrams && externalSyncResult.diagrams.length > 0 && (
+                    <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed #cbd5e1" }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                        Sơ đồ SRS đã băm SHA-256 ({externalSyncResult.diagrams.length})
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        {externalSyncResult.diagrams.map((d, idx) => (
+                          <div key={idx} style={{ fontSize: 12, color: "#334155", background: "#f8fafc", padding: "6px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                            <strong>[{d.section}] {d.altText}</strong>{" "}
+                            <span style={{ fontFamily: "monospace", fontSize: 10, color: "#64748b" }}>
+                              (SHA-256: {d.sha256.slice(0, 12)}... • {d.fromCache ? "Cache" : "Mới phân tích"})
+                            </span>
+                            <div style={{ marginTop: 2 }}>{d.summary}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

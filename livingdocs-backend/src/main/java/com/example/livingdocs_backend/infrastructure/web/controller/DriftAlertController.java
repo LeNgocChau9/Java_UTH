@@ -8,6 +8,7 @@ import com.example.livingdocs_backend.application.dto.job.DriftAnalyzeJobPayload
 import com.example.livingdocs_backend.application.port.DocDriftDetectionServicePort;
 import com.example.livingdocs_backend.application.port.JobQueue;
 import com.example.livingdocs_backend.application.service.DriftAlertService;
+import com.example.livingdocs_backend.application.service.ExternalDocSyncAnalyzerService;
 import com.example.livingdocs_backend.domain.model.Job;
 import com.example.livingdocs_backend.infrastructure.sse.SseNotificationService;
 import com.example.livingdocs_backend.infrastructure.security.UserPrincipal;
@@ -47,6 +48,9 @@ public class DriftAlertController {
 
     @Autowired(required = false)
     private JobQueue jobQueue;
+
+    @Autowired(required = false)
+    private ExternalDocSyncAnalyzerService externalDocSyncAnalyzerService;
 
     @Autowired(required = false)
     private ObjectMapper objectMapper;
@@ -127,6 +131,50 @@ public class DriftAlertController {
             @RequestParam(required = false) Long repositoryId
     ) {
         return ResponseEntity.ok(driftAlertService.getNotificationSummary(repositoryId));
+    }
+
+    @PostMapping("/external-sync-analyze")
+    @Operation(summary = "Đối chiếu commit diff với tài liệu Google Docs / Confluence / SRS (lọc 3 tầng & băm SHA-256 sơ đồ)")
+    public ResponseEntity<ExternalDocSyncAnalyzerService.ExternalDocSyncResult> analyzeExternalDocSync(
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal actor
+    ) {
+        if (externalDocSyncAnalyzerService == null) {
+            throw new IllegalStateException("ExternalDocSyncAnalyzerService chưa khả dụng.");
+        }
+        Long documentId = body != null && body.get("documentId") instanceof Number n ? n.longValue() : null;
+        if (documentId == null || documentId <= 0) {
+            throw new IllegalArgumentException("documentId không hợp lệ.");
+        }
+        Long workspaceId = tenantAccessService != null
+                ? tenantAccessService.requireDocumentAccess(documentId)
+                : (actor != null ? actor.getEffectiveWorkspaceId() : null);
+
+        String commitSha = body.get("commitSha") != null ? String.valueOf(body.get("commitSha")) : null;
+        String codeDiff = body.get("codeDiff") != null ? String.valueOf(body.get("codeDiff")) : "";
+        boolean forceRefresh = Boolean.TRUE.equals(body.get("forceRefresh"));
+
+        return ResponseEntity.ok(externalDocSyncAnalyzerService.analyzeDocumentAgainstDiff(
+                documentId,
+                commitSha,
+                codeDiff,
+                workspaceId,
+                forceRefresh
+        ));
+    }
+
+    @GetMapping("/external-sync-cache/{documentId}")
+    @Operation(summary = "Lấy kết quả gợi ý đối chiếu Google Docs / Confluence đã cache gần nhất cho tài liệu")
+    public ResponseEntity<?> getCachedExternalDocSync(@PathVariable Long documentId) {
+        if (tenantAccessService != null) {
+            tenantAccessService.requireDocumentAccess(documentId);
+        }
+        if (externalDocSyncAnalyzerService == null) {
+            return ResponseEntity.ok(Map.of("available", false));
+        }
+        return externalDocSyncAnalyzerService.getCachedSyncResult(documentId)
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.ok(Map.of("available", false)));
     }
 
     @PatchMapping("/{id}")

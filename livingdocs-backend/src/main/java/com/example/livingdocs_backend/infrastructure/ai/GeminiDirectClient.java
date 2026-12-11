@@ -177,6 +177,41 @@ public class GeminiDirectClient {
             String userPrompt,
             Double temperature,
             Long workspaceId) {
+        return callGeminiParts(systemPrompt, history, List.of(Map.of("text", userPrompt)), temperature, workspaceId);
+    }
+
+    public Optional<String> analyzeDiagramImage(
+            byte[] imageBytes,
+            String mimeType,
+            String prompt,
+            Long workspaceId) {
+        if (imageBytes == null || imageBytes.length == 0) {
+            return Optional.empty();
+        }
+        String safeMime = StringUtils.hasText(mimeType) ? mimeType : "image/png";
+        String base64 = Base64.getEncoder().encodeToString(imageBytes);
+        List<Map<String, Object>> parts = List.of(
+                Map.of("text", prompt),
+                Map.of("inline_data", Map.of(
+                        "mime_type", safeMime,
+                        "data", base64
+                ))
+        );
+        return callGeminiParts(
+                "Bạn là kiến trúc sư phần mềm chuyên đọc sơ đồ kỹ thuật (Architecture, Sequence, ERD, Flowchart).",
+                Collections.emptyList(),
+                parts,
+                0.2,
+                workspaceId
+        );
+    }
+
+    private Optional<String> callGeminiParts(
+            String systemPrompt,
+            List<Map<String, String>> history,
+            List<Map<String, Object>> userParts,
+            Double temperature,
+            Long workspaceId) {
         List<String> availableKeys = getAllAvailableKeys(workspaceId);
         if (availableKeys.isEmpty()) {
             log.warn("[GeminiDirectClient] Không có API Key Gemini khả dụng");
@@ -201,7 +236,7 @@ public class GeminiDirectClient {
         }
         contents.add(Map.of(
                 "role", "user",
-                "parts", List.of(Map.of("text", userPrompt))
+                "parts", userParts
         ));
 
         int maxKeyAttempts = Math.min(availableKeys.size(), 3);

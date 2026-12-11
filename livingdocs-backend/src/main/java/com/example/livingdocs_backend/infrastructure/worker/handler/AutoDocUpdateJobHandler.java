@@ -9,6 +9,7 @@ import com.example.livingdocs_backend.application.port.CodeDiffAnalysisServicePo
 import com.example.livingdocs_backend.application.port.DocDriftDetectionServicePort;
 import com.example.livingdocs_backend.application.port.GitHubClientPort;
 import com.example.livingdocs_backend.application.port.JobHandler;
+import com.example.livingdocs_backend.application.service.ExternalDocSyncAnalyzerService;
 import com.example.livingdocs_backend.application.service.GitHubWebhookServiceImpl;
 import com.example.livingdocs_backend.domain.model.DocumentStatus;
 import com.example.livingdocs_backend.domain.model.Job;
@@ -60,6 +61,9 @@ public class AutoDocUpdateJobHandler implements JobHandler {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.persistence.repository.JpaDriftAlertRepository jpaDriftAlertRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExternalDocSyncAnalyzerService externalDocSyncAnalyzerService;
 
     @Override
     public String getJobType() {
@@ -283,6 +287,19 @@ public class AutoDocUpdateJobHandler implements JobHandler {
                     summaryReason,
                     null
             );
+            if (externalDocSyncAnalyzerService != null) {
+                try {
+                    externalDocSyncAnalyzerService.analyzeDocumentAgainstDiff(
+                            docId,
+                            payload.getHeadCommitSha(),
+                            diffBuilder.toString(),
+                            repo.getWorkspaceId(),
+                            false
+                    );
+                } catch (Exception ex) {
+                    log.debug("[JobHandler - AUTO_DOC_UPDATE] Bỏ qua ExternalDocSyncAnalyzer cho doc #{}: {}", docId, ex.getMessage());
+                }
+            }
             linkDraftAndCodeDiffToCommitAlerts(
                     payload.getRepositoryId(),
                     docId,
