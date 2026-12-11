@@ -48,6 +48,7 @@ export interface ImportExternalDocPayload {
   sourceUrlOrId?: string;
   content?: string;
   templateId?: number;
+  apiToken?: string;
 }
 
 export interface GroundingEvidenceItem {

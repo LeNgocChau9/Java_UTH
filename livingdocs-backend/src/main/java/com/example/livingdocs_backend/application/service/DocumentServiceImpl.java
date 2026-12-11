@@ -108,6 +108,9 @@ public class DocumentServiceImpl implements DocumentServicePort {
     private ExternalDocumentFetchService externalDocumentFetchService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExternalIntegrationService externalIntegrationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TenantAccessService tenantAccessService;
 
     @org.springframework.beans.factory.annotation.Value("${ai.engine.url:http://localhost:8000}")
@@ -2101,7 +2104,22 @@ public class DocumentServiceImpl implements DocumentServicePort {
             ExternalDocumentFetchService fetcher = this.externalDocumentFetchService != null
                     ? this.externalDocumentFetchService
                     : new ExternalDocumentFetchService(new com.fasterxml.jackson.databind.ObjectMapper(), null);
-            content = fetcher.fetchContent(sourceType, request.getSourceUrlOrId());
+            content = fetcher.fetchContent(sourceType, request.getSourceUrlOrId(), request.getApiToken());
+
+            // Lưu token Confluence/Notion vào external_integrations để các lần commit sau tự đồng bộ lại được
+            if (request.getApiToken() != null && !request.getApiToken().isBlank()
+                    && externalIntegrationService != null
+                    && ("CONFLUENCE".equals(sourceType) || "NOTION".equals(sourceType))) {
+                try {
+                    Long wsId = tenantAccessService != null
+                            ? tenantAccessService.requireRepositoryAccess(request.getRepoId())
+                            : null;
+                    var updateReq = new com.example.livingdocs_backend.application.dto.integration.UpdateExternalIntegrationRequest();
+                    updateReq.setEnabled(true);
+                    updateReq.setApiToken(request.getApiToken().trim());
+                    externalIntegrationService.upsertIntegration(sourceType, updateReq, actorId, wsId);
+                } catch (Exception ignored) {}
+            }
         }
         if (content.isBlank()) {
             throw new IllegalArgumentException("Không có nội dung hoặc nguồn URL hợp lệ để đồng bộ tài liệu");

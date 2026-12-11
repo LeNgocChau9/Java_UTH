@@ -77,6 +77,10 @@ public class ExternalDocumentFetchService {
     }
 
     public String fetchContent(String sourceType, String sourceUrlOrId) {
+        return fetchContent(sourceType, sourceUrlOrId, null);
+    }
+
+    public String fetchContent(String sourceType, String sourceUrlOrId, String overrideToken) {
         if (!StringUtils.hasText(sourceUrlOrId)) {
             throw new IllegalArgumentException("URL hoặc ID tài liệu nguồn không được để trống");
         }
@@ -88,8 +92,8 @@ public class ExternalDocumentFetchService {
         return switch (type) {
             case "GITHUB_RAW", "GITHUB", "MARKDOWN" -> fetchGitHubRaw(input);
             case "GOOGLE_DOCS" -> fetchGoogleDocsPublic(input);
-            case "NOTION" -> fetchNotion(input);
-            case "CONFLUENCE" -> fetchConfluence(input);
+            case "NOTION" -> fetchNotion(input, overrideToken);
+            case "CONFLUENCE" -> fetchConfluence(input, overrideToken);
             case "JIRA" -> fetchJira(input);
             default -> fetchGenericUrl(input, type);
         };
@@ -356,9 +360,13 @@ public class ExternalDocumentFetchService {
     }
 
     public String fetchNotion(String urlOrId) {
+        return fetchNotion(urlOrId, null);
+    }
+
+    public String fetchNotion(String urlOrId, String overrideToken) {
         String trimmed = urlOrId.trim();
         Map<String, Object> notionCfg = getIntegrationConfig("NOTION");
-        String apiToken = asString(notionCfg.get("apiToken"));
+        String apiToken = StringUtils.hasText(overrideToken) ? overrideToken.trim() : asString(notionCfg.get("apiToken"));
         if (!StringUtils.hasText(apiToken)) {
             apiToken = asString(notionCfg.get("secret"));
         }
@@ -408,10 +416,14 @@ public class ExternalDocumentFetchService {
     }
 
     public String fetchConfluence(String urlOrId) {
+        return fetchConfluence(urlOrId, null);
+    }
+
+    public String fetchConfluence(String urlOrId, String overrideToken) {
         String trimmed = urlOrId.trim();
         Map<String, Object> confluenceCfg = getIntegrationConfig("CONFLUENCE");
         String apiBaseUrl = asString(confluenceCfg.get("apiBaseUrl"));
-        String apiToken = asString(confluenceCfg.get("apiToken"));
+        String apiToken = StringUtils.hasText(overrideToken) ? overrideToken.trim() : asString(confluenceCfg.get("apiToken"));
         if (!StringUtils.hasText(apiToken)) {
             apiToken = asString(confluenceCfg.get("secret"));
         }

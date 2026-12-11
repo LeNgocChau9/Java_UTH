@@ -37,5 +37,8 @@ public class ImportExternalDocRequest {
 
     @Schema(description = "ID mẫu tài liệu (tùy chọn)", example = "1")
     private Long templateId;
+
+    @Schema(description = "API Token tùy chọn khi nạp trang Confluence/Notion riêng tư (Atlassian email:api_token hoặc PAT)")
+    private String apiToken;
 }
 

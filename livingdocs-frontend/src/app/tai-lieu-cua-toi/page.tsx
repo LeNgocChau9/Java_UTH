@@ -35,6 +35,8 @@ import {
   Download,
   FileDown,
   UserCheck,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 const STATUS_CONFIG: Record<
@@ -205,6 +207,8 @@ function DocumentListPageContent() {
   const [mcpTitle, setMcpTitle] = useState("");
   const [mcpTargetPath, setMcpTargetPath] = useState("");
   const [mcpUrlOrId, setMcpUrlOrId] = useState("");
+  const [mcpApiToken, setMcpApiToken] = useState("");
+  const [showMcpToken, setShowMcpToken] = useState(false);
   const [mcpConnecting, setMcpConnecting] = useState(false);
 
   // Tự động mở modal MCP khi URL có ?tab=mcp
@@ -624,6 +628,7 @@ function DocumentListPageContent() {
         targetPath: mcpTargetPath.trim() || undefined,
         sourceType: mcpPlatform,
         sourceUrlOrId: mcpUrlOrId.trim(),
+        apiToken: mcpApiToken.trim() || undefined,
       });
       notify("success", `Kết nối ngoài thành công: "${created.title}"! Đang mở không gian làm việc...`);
 
@@ -631,6 +636,8 @@ function DocumentListPageContent() {
       setMcpTitle("");
       setMcpTargetPath("");
       setMcpUrlOrId("");
+      setMcpApiToken("");
+      setShowMcpToken(false);
       router.push(`/tai-lieu-cua-toi/editor?docId=${created.docId}`);
       return;
     } catch (err: any) {
@@ -2362,6 +2369,62 @@ function DocumentListPageContent() {
                   style={{ width: "100%", padding: "8px 12px", fontSize: 13 }}
                 />
               </div>
+
+              {/* API Token cho Confluence / Notion Private */}
+              {(mcpPlatform === "CONFLUENCE" || mcpPlatform === "NOTION") && (
+                <div style={{ marginBottom: 16 }}>
+                  <label
+                    style={{
+                      display: "block",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      marginBottom: 6,
+                      color: "var(--color-text-primary)",
+                    }}
+                  >
+                    {mcpPlatform === "CONFLUENCE"
+                      ? "Confluence API Token (bỏ trống nếu trang Public)"
+                      : "Notion Integration Token (bỏ trống nếu trang Public)"}
+                  </label>
+                  <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                    <input
+                      type={showMcpToken ? "text" : "password"}
+                      value={mcpApiToken}
+                      onChange={(e) => setMcpApiToken(e.target.value)}
+                      placeholder={
+                        mcpPlatform === "CONFLUENCE"
+                          ? "email_atlassian:api_token hoặc Personal Access Token"
+                          : "secret_..."
+                      }
+                      className="ld-input"
+                      style={{ width: "100%", padding: "8px 36px 8px 12px", fontSize: 13 }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowMcpToken((v) => !v)}
+                      title={showMcpToken ? "Ẩn token" : "Hiện token"}
+                      style={{
+                        position: "absolute",
+                        right: 8,
+                        border: "none",
+                        background: "transparent",
+                        color: "#64748b",
+                        cursor: "pointer",
+                        display: "grid",
+                        placeItems: "center",
+                        padding: 4,
+                      }}
+                    >
+                      {showMcpToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  <p style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>
+                    {mcpPlatform === "CONFLUENCE"
+                      ? "Atlassian Cloud nhập dạng email:api_token. Token được lưu an toàn để tự động đối chiếu khi có commit mới."
+                      : "Token được lưu an toàn để các lần đồng bộ sau tự động dùng lại."}
+                  </p>
+                </div>
+              )}
 
               {/* Tiêu đề */}
               <div style={{ marginBottom: 16 }}>
