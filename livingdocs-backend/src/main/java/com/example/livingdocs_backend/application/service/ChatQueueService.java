@@ -26,7 +26,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class ChatQueueService {
 
-    public static final int MAX_MESSAGE_LENGTH = 4000;
+    public static final int MAX_MESSAGE_LENGTH = 16000;
     private static final int DEFAULT_MAX_ATTEMPTS = 3;
 
     private final JdbcTemplate jdbcTemplate;

@@ -158,4 +158,23 @@ export const aiChatService = {
     );
     return res.data;
   },
+
+  async extractChatFile(file: File): Promise<{ filename: string; content: string }> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await apiClient.post<{ filename: string; content: string }>(
+      "/api/v1/ai/chat/extract-file",
+      formData,
+      { headers: { "Content-Type": "multipart/form-data" } }
+    );
+    return res.data;
+  },
+
+  async executeAdminAction(payload: Record<string, unknown>): Promise<{ status: string; message: string }> {
+    const res = await apiClient.post<{ status: string; message: string }>(
+      "/api/v1/ai/chat/admin-action",
+      payload
+    );
+    return res.data;
+  },
 };

@@ -14,6 +14,7 @@ import org.springframework.util.StringUtils;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Primary queued chat processor routing between privacy-preserving Text-to-SQL
@@ -26,7 +27,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
 
-    private static final int MAX_MESSAGE_LENGTH = 4000;
+    private static final int MAX_MESSAGE_LENGTH = 16000;
 
     private final TextToSqlService textToSqlService;
     private final SqlSafetyValidator sqlSafetyValidator;
@@ -42,6 +43,9 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
     @Autowired(required = false)
     private GeneralChatAssistantService generalChatAssistantService;
 
+    @Autowired(required = false)
+    private AdminAiActionService adminAiActionService;
+
     @Override
     public ChatProcessResult process(QueuedChatTask task) {
         if (task == null || task.message() == null || task.message().trim().isEmpty()) {
@@ -50,6 +54,14 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
         String trimmed = task.message().trim();
         if (trimmed.length() > MAX_MESSAGE_LENGTH) {
             throw new IllegalArgumentException("Nội dung tin nhắn vượt quá giới hạn " + MAX_MESSAGE_LENGTH + " ký tự.");
+        }
+
+        String activeRole = resolveActiveRole(task.userId());
+        if ("ADMIN".equals(activeRole) && adminAiActionService != null) {
+            Optional<ChatProcessResult> adminAction = adminAiActionService.tryPrepareAdminAction(trimmed, task.userId());
+            if (adminAction.isPresent()) {
+                return adminAction.get();
+            }
         }
 
         List<Map<String, String>> history = jdbcTemplate != null

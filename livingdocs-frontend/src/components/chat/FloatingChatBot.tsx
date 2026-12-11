@@ -10,6 +10,12 @@ import {
   Minus,
   Zap,
   Clock,
+  Paperclip,
+  Mic,
+  MicOff,
+  X,
+  FileText,
+  Check,
 } from "lucide-react";
 import {
   aiChatService,
@@ -22,22 +28,9 @@ import { MarkdownViewer } from "@/components/shared/MarkdownViewer";
 const INITIAL_MESSAGE: ChatMessage = {
   id: "init-1",
   role: "assistant",
-  content:
-    "Xin chào! Tôi là **ZAZA AI** của LivingDocs.\n\n" +
-    "Tôi xử lý yêu cầu qua hàng đợi bất đồng bộ và hỗ trợ truy vấn dữ liệu thật an toàn (Text-to-SQL chỉ đọc schema, Java tự thực thi):\n" +
-    "- **Thống kê dữ liệu thật:** Đếm tài liệu, cảnh báo sai lệch, kho lưu trữ theo ngữ cảnh của bạn.\n" +
-    "- **Workspace & Template:** Soạn thảo, nạp & xuất Word (`.docx`), đối chiếu chuẩn.\n" +
-    "- **Cây mã nguồn & Drift:** Bóc tách AST và kiểm tra code thay đổi so với tài liệu.\n\n" +
-    "Bạn cần hỗ trợ điều gì hôm nay?",
+  content: "Xin chào! Tôi là ZAZA, tôi rất sẵn lòng được giúp đỡ bạn!",
   timestamp: "",
 };
-
-const SUGGESTIONS = [
-  "Có bao nhiêu tài liệu trong kho lưu trữ hiện tại?",
-  "Liệt kê các cảnh báo sai lệch (Drift) đang mở",
-  "Workspace & Xuất Word hoạt động ra sao?",
-  "Cảnh báo sai lệch (Drift) là gì?",
-];
 
 function formatTime(iso?: string): string {
   if (!iso) {
@@ -90,6 +83,12 @@ function FloatingChatBotInner() {
   ]);
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [pendingQueueCount, setPendingQueueCount] = useState(0);
+  const [attachedFile, setAttachedFile] = useState<{ name: string; content: string } | null>(null);
+  const [extractingFile, setExtractingFile] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [resolvedAdminActions, setResolvedAdminActions] = useState<Record<string, "CONFIRMED" | "CANCELLED" | "EXECUTING">>({});
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -306,26 +305,163 @@ function FloatingChatBotInner() {
   }, [loadHistory, pendingQueueCount]);
 
   // Enqueue message asynchronously into PostgreSQL MQ
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setExtractingFile(true);
+    try {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".docx")) {
+        const res = await aiChatService.extractChatFile(file);
+        setAttachedFile({ name: res.filename || file.name, content: res.content || "" });
+      } else {
+        const rawText = await file.text();
+        setAttachedFile({ name: file.name, content: rawText.slice(0, 12000) });
+      }
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: "file-err-" + Date.now(),
+          role: "assistant",
+          content: `Không thể đọc nội dung file "${file.name}". Hỗ trợ file văn bản, code (.txt, .md, .json, .csv, .java, .py, .ts...) và Word (.docx).`,
+          provider: "fallback",
+          model: "File Reader",
+          timestamp: formatTime(),
+        },
+      ]);
+    } finally {
+      setExtractingFile(false);
+    }
+  };
+
+  const toggleVoiceInput = () => {
+    if (typeof window === "undefined") return;
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+      setListening(false);
+      return;
+    }
+    const SpeechRecognitionCtor =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: "mic-err-" + Date.now(),
+          role: "assistant",
+          content: "Trình duyệt hiện tại chưa hỗ trợ nhận diện giọng nói. Bạn vui lòng dùng Chrome hoặc Edge nhé!",
+          provider: "fallback",
+          model: "Voice Input",
+          timestamp: formatTime(),
+        },
+      ]);
+      return;
+    }
+    const rec = new SpeechRecognitionCtor();
+    rec.lang = "vi-VN";
+    rec.interimResults = true;
+    rec.continuous = false;
+    const baseInput = input.trim();
+    rec.onresult = (event: any) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      setInput((baseInput ? baseInput + " " : "") + transcript.trim());
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+
+  const handleConfirmAdminAction = async (msgId: string, actionJson: string, confirm: boolean) => {
+    if (!confirm) {
+      setResolvedAdminActions((prev) => ({ ...prev, [msgId]: "CANCELLED" }));
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: "adm-cancel-" + Date.now(),
+          role: "assistant",
+          content: "Đã hủy thao tác quản trị.",
+          provider: "policy",
+          model: "Admin Action Guard",
+          timestamp: formatTime(),
+        },
+      ]);
+      return;
+    }
+    setResolvedAdminActions((prev) => ({ ...prev, [msgId]: "EXECUTING" }));
+    try {
+      const payload = JSON.parse(actionJson);
+      const res = await aiChatService.executeAdminAction(payload);
+      setResolvedAdminActions((prev) => ({ ...prev, [msgId]: "CONFIRMED" }));
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: "adm-ok-" + Date.now(),
+          role: "assistant",
+          content: res.message || "Đã thực thi thao tác quản trị thành công.",
+          provider: "policy",
+          model: "Admin Action Guard",
+          timestamp: formatTime(),
+        },
+      ]);
+    } catch (err: any) {
+      setResolvedAdminActions((prev) => {
+        const copy = { ...prev };
+        delete copy[msgId];
+        return copy;
+      });
+      const errMsg = err?.response?.data?.message || err?.message || "Không thể thực thi thao tác quản trị.";
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: "adm-err-" + Date.now(),
+          role: "assistant",
+          content: `Lỗi thực thi: ${errMsg}`,
+          provider: "fallback",
+          model: "Admin Action Guard",
+          timestamp: formatTime(),
+        },
+      ]);
+    }
+  };
+
   const handleSend = async (textToSend?: string) => {
-    const text = (textToSend ?? input).trim();
-    if (!text || sending) return;
+    const rawText = (textToSend ?? input).trim();
+    if ((!rawText && !attachedFile) || sending) return;
+
+    const currentFile = attachedFile;
+    const displayContent = currentFile
+      ? (rawText ? `[Đính kèm: ${currentFile.name}] ${rawText}` : `[Đính kèm: ${currentFile.name}] Đọc và tóm tắt file này`)
+      : rawText;
+    const payloadMessage = currentFile
+      ? `[Nội dung file ${currentFile.name}]:\n${currentFile.content.slice(0, 11000)}\n\nCâu hỏi: ${rawText || "Hãy đọc và tóm tắt nội dung file này."}`
+      : rawText;
 
     const optimisticUserMsg: ChatMessage = {
       id: "u-" + Date.now(),
       role: "user",
-      content: text,
+      content: displayContent,
       timestamp: formatTime(),
     };
 
     setMessages((prev) => [...prev.filter((m) => m.id !== "init-1"), optimisticUserMsg]);
     setInput("");
+    setAttachedFile(null);
     setSending(true);
 
     try {
       const { repositoryId: activeRepoId, docId: activeDocId } = resolveActiveContext();
 
       const res = await aiChatService.enqueueMessage({
-        message: text,
+        message: payloadMessage,
         conversationId: conversationIdRef.current,
         repositoryId: activeRepoId,
         docId: activeDocId,
@@ -631,6 +767,68 @@ function FloatingChatBotInner() {
                             content={m.content}
                             className={isSqlAnswer ? "[&_thead]:hidden" : undefined}
                           />
+                          {m.queryMode === "ADMIN_ACTION_CONFIRM" && m.generatedSql && (
+                            <div
+                              style={{
+                                marginTop: 10,
+                                padding: "8px 10px",
+                                borderRadius: 8,
+                                background: "#f8fafc",
+                                border: "1px solid #cbd5e1",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 8,
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              {resolvedAdminActions[m.id] === "CONFIRMED" ? (
+                                <span style={{ fontSize: 11, fontWeight: 700, color: "#059669", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                  <Check size={13} /> Đã xác nhận thực hiện
+                                </span>
+                              ) : resolvedAdminActions[m.id] === "CANCELLED" ? (
+                                <span style={{ fontSize: 11, fontWeight: 600, color: "#64748b" }}>
+                                  Đã hủy thao tác
+                                </span>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={resolvedAdminActions[m.id] === "EXECUTING"}
+                                    onClick={() => void handleConfirmAdminAction(m.id, m.generatedSql!, true)}
+                                    style={{
+                                      border: "none",
+                                      background: "#059669",
+                                      color: "#ffffff",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      padding: "5px 10px",
+                                      borderRadius: 6,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    {resolvedAdminActions[m.id] === "EXECUTING" ? "Đang xử lý..." : "Xác nhận thực hiện"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={resolvedAdminActions[m.id] === "EXECUTING"}
+                                    onClick={() => void handleConfirmAdminAction(m.id, m.generatedSql!, false)}
+                                    style={{
+                                      border: "1px solid #cbd5e1",
+                                      background: "#ffffff",
+                                      color: "#475569",
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      padding: "5px 10px",
+                                      borderRadius: 6,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    Hủy
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
                           {m.citations && m.citations.length > 0 && (
                             <div
                               style={{
@@ -743,45 +941,6 @@ function FloatingChatBotInner() {
                 </div>
               )}
 
-              {/* Initial Suggestions */}
-              {messages.length === 1 && messages[0].id === "init-1" && !isProcessing && (
-                <div style={{ marginTop: 8 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 6 }}>
-                    Gợi ý câu hỏi nhanh:
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    {SUGGESTIONS.map((s, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => void handleSend(s)}
-                        style={{
-                          textAlign: "left",
-                          padding: "6px 10px",
-                          borderRadius: 8,
-                          border: "1px solid #cbd5e1",
-                          backgroundColor: "#ffffff",
-                          fontSize: 11,
-                          color: "#1e293b",
-                          cursor: "pointer",
-                          transition: "all 0.15s ease",
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.backgroundColor = "#eff6ff";
-                          e.currentTarget.style.borderColor = "#93c5fd";
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.backgroundColor = "#ffffff";
-                          e.currentTarget.style.borderColor = "#cbd5e1";
-                        }}
-                      >
-                        💡 {s}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               <div ref={messagesEndRef} />
             </div>
 
@@ -797,23 +956,100 @@ function FloatingChatBotInner() {
                 flexShrink: 0,
               }}
             >
+              {attachedFile && (
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 6,
+                    padding: "4px 8px",
+                    borderRadius: 8,
+                    backgroundColor: "#ecfdf5",
+                    border: "1px solid #a7f3d0",
+                    fontSize: 11,
+                    color: "#065f46",
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <FileText size={12} />
+                    <strong>{attachedFile.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedFile(null)}
+                    style={{ border: "none", background: "transparent", cursor: "pointer", color: "#065f46", display: "grid", placeItems: "center" }}
+                    title="Gỡ file"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".txt,.md,.json,.csv,.java,.py,.ts,.tsx,.js,.sql,.yml,.yaml,.xml,.docx"
+                onChange={(e) => void handleFileSelect(e)}
+                style={{ display: "none" }}
+              />
+
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 8,
+                  gap: 6,
                   backgroundColor: "#f8fafc",
                   borderRadius: 10,
                   border: "1px solid #cbd5e1",
                   padding: "4px 8px",
                 }}
               >
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={extractingFile || sending}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "#64748b",
+                    cursor: extractingFile ? "wait" : "pointer",
+                    display: "grid",
+                    placeItems: "center",
+                    padding: 3,
+                    flexShrink: 0,
+                  }}
+                  title="Tải file lên (.txt, .md, .docx, code...)"
+                >
+                  <Paperclip size={15} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleVoiceInput}
+                  disabled={sending}
+                  style={{
+                    border: "none",
+                    background: listening ? "#fee2e2" : "transparent",
+                    color: listening ? "#dc2626" : "#64748b",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    display: "grid",
+                    placeItems: "center",
+                    padding: 3,
+                    flexShrink: 0,
+                  }}
+                  title={listening ? "Đang nghe... bấm để dừng" : "Nói bằng giọng nói (Micro)"}
+                >
+                  {listening ? <MicOff size={15} /> : <Mic size={15} />}
+                </button>
+
                 <textarea
                   ref={inputRef}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Hỏi ZAZA AI (Enter để gửi)..."
+                  placeholder={listening ? "Đang nghe giọng nói..." : "Hỏi ZAZA AI (Enter để gửi)..."}
                   rows={1}
                   disabled={sending}
                   style={{
@@ -831,17 +1067,17 @@ function FloatingChatBotInner() {
                 <button
                   type="button"
                   onClick={() => void handleSend()}
-                  disabled={!input.trim() || sending}
+                  disabled={(!input.trim() && !attachedFile) || sending}
                   style={{
                     border: "none",
-                    backgroundColor: input.trim() && !sending ? "#059669" : "#cbd5e1",
+                    backgroundColor: (input.trim() || attachedFile) && !sending ? "#059669" : "#cbd5e1",
                     color: "#ffffff",
                     borderRadius: 8,
                     width: 28,
                     height: 28,
                     display: "grid",
                     placeItems: "center",
-                    cursor: input.trim() && !sending ? "pointer" : "not-allowed",
+                    cursor: (input.trim() || attachedFile) && !sending ? "pointer" : "not-allowed",
                     transition: "background-color 0.15s ease",
                     flexShrink: 0,
                   }}

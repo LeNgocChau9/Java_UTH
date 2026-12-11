@@ -3,11 +3,13 @@ package com.example.livingdocs_backend.infrastructure.web.controller;
 import com.example.livingdocs_backend.application.dto.ChatEnqueueResponse;
 import com.example.livingdocs_backend.application.dto.ChatHistoryResponse;
 import com.example.livingdocs_backend.application.dto.ChatMessageEnqueueRequest;
+import com.example.livingdocs_backend.application.service.AdminAiActionService;
 import com.example.livingdocs_backend.application.service.AiRuntimeConfigService;
 import com.example.livingdocs_backend.application.service.ChatQueueService;
 import com.example.livingdocs_backend.application.service.GeneralChatAssistantService;
 import com.example.livingdocs_backend.domain.exception.AuthenticationException;
 import com.example.livingdocs_backend.infrastructure.ai.GeminiDirectClient;
+import com.example.livingdocs_backend.infrastructure.parser.DocxToMarkdownParser;
 import com.example.livingdocs_backend.infrastructure.security.PublicChatGuardService;
 import com.example.livingdocs_backend.infrastructure.security.TenantAccessService;
 import com.example.livingdocs_backend.infrastructure.security.UserPrincipal;
@@ -53,6 +55,9 @@ public class AiChatController {
 
     @Autowired(required = false)
     private PublicChatGuardService publicChatGuardService;
+
+    @Autowired(required = false)
+    private AdminAiActionService adminAiActionService;
 
     @Autowired(required = false)
     private ChatQueueService chatQueueService;
@@ -152,6 +157,46 @@ public class AiChatController {
                 "status", "DELETED",
                 "deletedCount", deletedCount
         ));
+    }
+
+    @PostMapping("/chat/extract-file")
+    @org.springframework.security.access.prepost.PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> extractChatFile(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("File tải lên không được để trống.");
+        }
+        String filename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "tai-lieu";
+        String lower = filename.toLowerCase(Locale.ROOT);
+        String text;
+        try {
+            if (lower.endsWith(".docx")) {
+                text = DocxToMarkdownParser.parseDocxToMarkdown(file.getInputStream());
+            } else {
+                text = new String(file.getBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Không thể đọc nội dung file '" + filename + "': " + ex.getMessage(), ex);
+        }
+        if (text.length() > 12000) {
+            text = text.substring(0, 12000) + "\n...(đã rút gọn phần nội dung dài)...";
+        }
+        return ResponseEntity.ok(Map.of(
+                "filename", filename,
+                "content", text
+        ));
+    }
+
+    @PostMapping("/chat/admin-action")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> executeAdminAction(
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        UserPrincipal actor = requireAuthenticatedPrincipal(principal);
+        if (adminAiActionService == null) {
+            throw new IllegalStateException("AdminAiActionService không khả dụng.");
+        }
+        return ResponseEntity.ok(adminAiActionService.executeConfirmedAction(body, actor.getUserId(), actor.getEmail()));
     }
 
     @PostMapping("/chat")

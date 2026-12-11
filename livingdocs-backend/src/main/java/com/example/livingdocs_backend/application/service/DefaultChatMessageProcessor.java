@@ -14,7 +14,7 @@ import java.util.*;
 @Service
 public class DefaultChatMessageProcessor implements ChatMessageProcessor {
 
-    private static final int MAX_MESSAGE_LENGTH = 4000;
+    private static final int MAX_MESSAGE_LENGTH = 16000;
     private static final int MAX_HISTORY_TURNS = 10;
 
     private final GeneralChatAssistantService generalChatAssistantService;
