@@ -186,9 +186,6 @@ export default function DashboardPage() {
                   </span>
                   <span className="text-xs font-medium text-slate-500">tài liệu chờ rà soát</span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  Đang ở trạng thái UNDER_REVIEW_STAFF cần đối chiếu AST
-                </p>
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-emerald-700 font-semibold">
                 <span>Mở hàng đợi xem xét</span>
@@ -214,9 +211,6 @@ export default function DashboardPage() {
                   </span>
                   <span className="text-xs font-medium text-slate-500">yêu cầu rà soát lại</span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  Tài liệu được Quản lý cấp 2 phản hồi cần kiểm tra bổ sung
-                </p>
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-emerald-700 font-semibold">
                 <span>Xử lý tại hàng đợi xem xét</span>
@@ -259,7 +253,7 @@ export default function DashboardPage() {
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  Cảnh báo sai lệch (Triage)
+                  Cảnh báo sai lệch
                 </span>
                 <AlertTriangle className="w-4 h-4 text-rose-600" />
               </div>

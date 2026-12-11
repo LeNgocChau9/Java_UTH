@@ -32,7 +32,7 @@ public class AdminChatAuditController {
     """;
 
     private static final String TOKEN_EXPR_SQL =
-            "CASE WHEN COALESCE(m.token_count, 0) > 0 THEN m.token_count ELSE GREATEST(1, CEIL(LENGTH(COALESCE(m.content, '')) / 3.5)::int) END";
+            "CASE WHEN COALESCE(m.token_count, 0) > 0 THEN m.token_count ELSE GREATEST(1, CAST(CEIL(LENGTH(COALESCE(m.content, '')) / 3.5) AS INTEGER)) END";
 
     private final JdbcTemplate jdbcTemplate;
 

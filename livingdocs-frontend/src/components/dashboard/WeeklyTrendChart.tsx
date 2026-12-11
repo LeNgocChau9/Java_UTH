@@ -68,16 +68,16 @@ export function WeeklyTrendChart({ items }: { items: DashboardTrendItem[] }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-4 text-[11px] font-semibold text-slate-600">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Tài liệu tạo
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#0284c7]" /> Tài liệu tạo
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Đã duyệt
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#059669]" /> Đã duyệt
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> Cảnh báo sai lệch
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#ea580c]" /> Cảnh báo sai lệch
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-violet-500" /> Độ bao phủ AST
+            <span className="h-2.5 w-2.5 rounded-full bg-[#475569]" /> Độ bao phủ AST
           </span>
         </div>
 
@@ -208,9 +208,9 @@ export function WeeklyTrendChart({ items }: { items: DashboardTrendItem[] }) {
                 {/* Wide rectangular grouped columns with direct value labels */}
                 <div className="flex h-44 w-full items-end justify-between gap-3 border-b border-slate-200 px-2 pb-1.5">
                   {[
-                    { value: item.createdDocs, height: hCreated, barClass: "bg-sky-500", textClass: "text-sky-700" },
-                    { value: item.approvedDocs, height: hApproved, barClass: "bg-emerald-500", textClass: "text-emerald-700" },
-                    { value: item.driftAlerts, height: hDrift, barClass: "bg-amber-500", textClass: "text-amber-700" },
+                    { value: item.createdDocs, height: hCreated, barClass: "bg-[#0284c7]", textClass: "text-[#0369a1]" },
+                    { value: item.approvedDocs, height: hApproved, barClass: "bg-[#059669]", textClass: "text-[#047857]" },
+                    { value: item.driftAlerts, height: hDrift, barClass: "bg-[#ea580c]", textClass: "text-[#c2410c]" },
                   ].map((col, idx) => (
                     <div key={idx} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
                       <span className={`text-[11px] font-bold tabular-nums leading-none ${col.value > 0 ? col.textClass : "text-slate-300"}`}>
@@ -229,7 +229,7 @@ export function WeeklyTrendChart({ items }: { items: DashboardTrendItem[] }) {
                 </div>
 
                 {/* AST Coverage pill */}
-                <div className="mt-2.5 inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[10px] font-bold text-violet-700 tabular-nums">
+                <div className="mt-2.5 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-[#475569] tabular-nums">
                   AST {item.coverageRate}%
                 </div>
 

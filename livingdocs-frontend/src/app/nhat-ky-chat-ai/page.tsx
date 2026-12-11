@@ -71,14 +71,21 @@ export default function AdminAiChatLogsPage() {
   const loadAll = useCallback(async (query = search) => {
     setLoading(true);
     try {
-      const [sessionData, statsData] = await Promise.all([
+      const [sessionRes, statsRes] = await Promise.allSettled([
         aiChatService.listAdminChatLogs(query, 150),
         aiChatService.getAdminTokenStats(),
       ]);
-      setSessions(sessionData);
-      setTokenStats(statsData);
-    } catch {
-      setFeedback({ type: "err", text: "Không thể tải nhật ký chat AI. Kiểm tra quyền ADMIN." });
+      if (sessionRes.status === "fulfilled") {
+        setSessions(sessionRes.value);
+      }
+      if (statsRes.status === "fulfilled") {
+        setTokenStats(statsRes.value);
+      }
+      if (sessionRes.status === "rejected" && statsRes.status === "rejected") {
+        setFeedback({ type: "err", text: "Máy chủ đang cập nhật hoặc kết nối gián đoạn. Vui lòng bấm Làm mới sau vài giây." });
+      } else {
+        setFeedback(null);
+      }
     } finally {
       setLoading(false);
     }
