@@ -407,6 +407,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifTab, setNotifTab] = useState<"alerts" | "ai" | "all">("alerts");
 
   // Cảnh báo sai lệch (Drift Alerts) & Thông báo ZAZA AI cho chuông thông báo
   const [driftSummary, setDriftSummary] = useState<{
@@ -419,7 +420,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const fetchNotifications = useCallback(async () => {
     try {
-      const res = await notificationService.getNotifications({ unreadOnly: false, limit: 20 });
+      const res = await notificationService.getNotifications({ unreadOnly: false, limit: 50 });
       setAppNotifications(res.notifications);
       setNotifUnreadCount(Number(res.unreadCount || 0));
     } catch {
@@ -459,14 +460,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       // ignore transient error
     }
     setNotifOpen(false);
-    if (notif.type === "ZAZA_CHAT_SUCCESS" || notif.referenceType === "CHAT_CONVERSATION") {
+    if (notif.type === "AI_VIOLATION_ALERT") {
+      router.push("/nhat-ky-chat-ai");
+      return;
+    }
+    if (notif.type === "ZAZA_CHAT_SUCCESS" || notif.type === "AI_CHAT_RESTORED") {
       window.dispatchEvent(
         new CustomEvent("livingdocs:open_zaza_chat", {
           detail: { conversationId: notif.referenceId ?? null },
         })
       );
     }
-  }, []);
+  }, [router]);
 
   const handleMarkAllNotificationsRead = useCallback(async () => {
     try {
@@ -479,6 +484,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const totalBellCount = driftSummary.pendingCount + notifUnreadCount;
+  const aiReplyNotifications = appNotifications.filter((item) => item.type === "ZAZA_CHAT_SUCCESS");
+  const systemNotifications = appNotifications.filter((item) => item.type !== "ZAZA_CHAT_SUCCESS");
+  const systemUnreadCount =
+    systemNotifications.filter((item) => !item.isRead).length + driftSummary.pendingCount;
+  const aiUnreadCount = aiReplyNotifications.filter((item) => !item.isRead).length;
+  const activeWarningNotif =
+    appNotifications.find((item) => !item.isRead && item.type === "AI_USAGE_WARNING") ?? null;
 
   useEffect(() => {
     if (!ready || !signedIn) {
@@ -1296,9 +1308,145 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                 </div>
 
+                {/* Bell Tabs: Cảnh báo / ZAZA AI / Tất cả */}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                    borderBottom: "1px solid #f1f5f9",
+                    background: "#ffffff",
+                  }}
+                >
+                  {(
+                    [
+                      { id: "alerts" as const, label: "Cảnh báo", count: systemUnreadCount },
+                      { id: "ai" as const, label: "ZAZA AI", count: aiUnreadCount },
+                      { id: "all" as const, label: "Tất cả", count: totalBellCount },
+                    ] as const
+                  ).map((tab) => {
+                    const active = notifTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setNotifTab(tab.id);
+                        }}
+                        style={{
+                          padding: "8px 6px",
+                          fontSize: 11.5,
+                          fontWeight: active ? 700 : 500,
+                          color: active ? "#087f5b" : "#64748b",
+                          borderBottom: active ? "2px solid #087f5b" : "2px solid transparent",
+                          background: active ? "#f0fdf4" : "transparent",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 5,
+                        }}
+                      >
+                        <span>{tab.label}</span>
+                        {tab.count > 0 && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: "1px 5px",
+                              borderRadius: 999,
+                              background: tab.id === "alerts" ? "#fee2e2" : "#dcfce7",
+                              color: tab.id === "alerts" ? "#b91c1c" : "#047857",
+                            }}
+                          >
+                            {tab.count > 99 ? "99+" : tab.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div style={{ maxHeight: 380, overflowY: "auto", padding: 8 }}>
-                  {/* ZAZA AI Retrieval Notifications */}
-                  {appNotifications.length > 0 && (
+                  {/* System / Security / Group / Warning Notifications (shown on Cảnh báo & Tất cả) */}
+                  {(notifTab === "alerts" || notifTab === "all") && systemNotifications.length > 0 && (
+                    <div style={{ marginBottom: 10 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 5,
+                          padding: "4px 6px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "#b45309",
+                        }}
+                      >
+                        <ShieldAlert size={12} />
+                        <span>Thông báo hệ thống &amp; Cảnh báo ({systemNotifications.filter((n) => !n.isRead).length} chưa đọc)</span>
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        {systemNotifications.map((item) => {
+                          const isDanger =
+                            item.type === "AI_USAGE_WARNING" ||
+                            item.type === "AI_VIOLATION_ALERT" ||
+                            item.type === "AI_ACCESS_BLOCKED";
+                          return (
+                            <button
+                              key={item.notificationId}
+                              type="button"
+                              onClick={() => void handleMarkNotificationRead(item)}
+                              style={{
+                                width: "100%",
+                                textAlign: "left",
+                                padding: "9px 11px",
+                                borderRadius: 8,
+                                border: item.isRead
+                                  ? "1px solid #f1f5f9"
+                                  : isDanger
+                                  ? "1px solid #fca5a5"
+                                  : "1px solid #fde68a",
+                                background: item.isRead ? "#ffffff" : isDanger ? "#fef2f2" : "#fffbeb",
+                                cursor: "pointer",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 4,
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    color: isDanger ? "#991b1b" : "#0f172a",
+                                  }}
+                                >
+                                  {item.title}
+                                </span>
+                                {!item.isRead && (
+                                  <span
+                                    style={{
+                                      width: 7,
+                                      height: 7,
+                                      borderRadius: "50%",
+                                      background: isDanger ? "#dc2626" : "#d97706",
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                )}
+                              </div>
+                              <p style={{ fontSize: 11.5, color: "#334155", margin: 0, lineHeight: 1.4 }}>
+                                {item.message}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ZAZA AI Reply Notifications (shown on ZAZA AI & Tất cả) */}
+                  {(notifTab === "ai" || notifTab === "all") && aiReplyNotifications.length > 0 && (
                     <div style={{ marginBottom: 10 }}>
                       <div
                         style={{
@@ -1313,11 +1461,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       >
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                           <Sparkles size={12} />
-                          <span>ZAZA AI ({notifUnreadCount} chưa đọc)</span>
+                          <span>ZAZA AI ({aiUnreadCount} chưa đọc)</span>
                         </span>
                       </div>
                       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        {appNotifications.map((item) => (
+                        {aiReplyNotifications.map((item) => (
                           <button
                             key={item.notificationId}
                             type="button"
@@ -1360,123 +1508,134 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </div>
                   )}
 
-                  {/* Drift Alerts Section */}
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 5,
-                      padding: "4px 6px",
-                      fontSize: 11,
-                      fontWeight: 700,
-                      color: "#b91c1c",
-                    }}
-                  >
-                    <AlertTriangle size={12} />
-                    <span>Cảnh báo sai lệch ({driftSummary.pendingCount})</span>
-                  </div>
-
-                  {driftSummary.recentAlerts.length === 0 ? (
-                    <div style={{ padding: 14, textAlign: "center", color: "#64748b", fontSize: 12 }}>
-                      <CheckCircle size={20} style={{ color: "#10b981", margin: "0 auto 6px" }} />
-                      <p style={{ margin: 0, fontWeight: 500 }}>Không có cảnh báo sai lệch nào chưa xử lý.</p>
+                  {notifTab === "ai" && aiReplyNotifications.length === 0 && (
+                    <div style={{ padding: 18, textAlign: "center", color: "#64748b", fontSize: 12 }}>
+                      <Sparkles size={20} style={{ color: "#10b981", margin: "0 auto 6px" }} />
+                      <p style={{ margin: 0, fontWeight: 500 }}>Chưa có thông báo trả lời nào từ ZAZA AI.</p>
                     </div>
-                  ) : (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      {driftSummary.recentAlerts.map((alert) => {
-                        const sevColor =
-                          alert.severity === "CRITICAL"
-                            ? "#ef4444"
-                            : alert.severity === "HIGH"
-                            ? "#f97316"
-                            : alert.severity === "LOW"
-                            ? "#64748b"
-                            : "#3b82f6";
+                  )}
 
-                        return (
-                          <div
-                            key={alert.alertId}
-                            style={{
-                              padding: "10px 12px",
-                              borderRadius: 8,
-                              border: "1px solid #f1f5f9",
-                              background: "#ffffff",
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 6,
-                            }}
-                          >
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                              <span
+                  {/* Drift Alerts Section (shown on Cảnh báo & Tất cả) */}
+                  {(notifTab === "alerts" || notifTab === "all") && (
+                    <>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 5,
+                          padding: "4px 6px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "#b91c1c",
+                        }}
+                      >
+                        <AlertTriangle size={12} />
+                        <span>Cảnh báo sai lệch ({driftSummary.pendingCount})</span>
+                      </div>
+
+                      {driftSummary.recentAlerts.length === 0 ? (
+                        <div style={{ padding: 14, textAlign: "center", color: "#64748b", fontSize: 12 }}>
+                          <CheckCircle size={20} style={{ color: "#10b981", margin: "0 auto 6px" }} />
+                          <p style={{ margin: 0, fontWeight: 500 }}>Không có cảnh báo sai lệch nào chưa xử lý.</p>
+                        </div>
+                      ) : (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {driftSummary.recentAlerts.map((alert) => {
+                            const sevColor =
+                              alert.severity === "CRITICAL"
+                                ? "#ef4444"
+                                : alert.severity === "HIGH"
+                                ? "#f97316"
+                                : alert.severity === "LOW"
+                                ? "#64748b"
+                                : "#3b82f6";
+
+                            return (
+                              <div
+                                key={alert.alertId}
                                 style={{
-                                  fontSize: 10,
-                                  fontWeight: 700,
-                                  padding: "2px 6px",
-                                  borderRadius: 4,
-                                  background: `${sevColor}15`,
-                                  color: sevColor,
-                                  border: `1px solid ${sevColor}30`,
-                                }}
-                              >
-                                {alert.severity}
-                              </span>
-                              {alert.sourceCommit && (
-                                <span
-                                  style={{
-                                    fontSize: 10,
-                                    fontFamily: "var(--font-mono)",
-                                    color: "#64748b",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 3,
-                                  }}
-                                >
-                                  Commit: {alert.sourceCommit}
-                                </span>
-                              )}
-                              {alert.sourcePrId && (
-                                <span style={{ fontSize: 11, fontWeight: 600, color: "#2563eb" }}>
-                                  PR #{alert.sourcePrId}
-                                </span>
-                              )}
-                            </div>
-
-                            <p style={{ fontSize: 12, color: "#334155", margin: 0, lineHeight: 1.4 }}>
-                              {alert.details}
-                            </p>
-
-                            {alert.documentTitle && (
-                              <p style={{ fontSize: 11, color: "#64748b", margin: 0, fontStyle: "italic" }}>
-                                Tài liệu: {alert.documentTitle}
-                              </p>
-                            )}
-
-                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setNotifOpen(false);
-                                  router.push(alert.suggestionUrl || `/canh-bao-sai-lech?alertId=${alert.alertId}`);
-                                }}
-                                className="ld-btn ld-btn-primary ld-btn-sm"
-                                style={{
-                                  fontSize: 11,
-                                  padding: "4px 8px",
-                                  background: "#087f5b",
-                                  color: "#ffffff",
+                                  padding: "10px 12px",
+                                  borderRadius: 8,
+                                  border: "1px solid #f1f5f9",
+                                  background: "#ffffff",
                                   display: "flex",
-                                  alignItems: "center",
-                                  gap: 4,
+                                  flexDirection: "column",
+                                  gap: 6,
                                 }}
                               >
-                                <Sparkles size={11} />
-                                <span>Gợi ý sửa tài liệu</span>
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      padding: "2px 6px",
+                                      borderRadius: 4,
+                                      background: `${sevColor}15`,
+                                      color: sevColor,
+                                      border: `1px solid ${sevColor}30`,
+                                    }}
+                                  >
+                                    {alert.severity}
+                                  </span>
+                                  {alert.sourceCommit && (
+                                    <span
+                                      style={{
+                                        fontSize: 10,
+                                        fontFamily: "var(--font-mono)",
+                                        color: "#64748b",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 3,
+                                      }}
+                                    >
+                                      Commit: {alert.sourceCommit}
+                                    </span>
+                                  )}
+                                  {alert.sourcePrId && (
+                                    <span style={{ fontSize: 11, fontWeight: 600, color: "#2563eb" }}>
+                                      PR #{alert.sourcePrId}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <p style={{ fontSize: 12, color: "#334155", margin: 0, lineHeight: 1.4 }}>
+                                  {alert.details}
+                                </p>
+
+                                {alert.documentTitle && (
+                                  <p style={{ fontSize: 11, color: "#64748b", margin: 0, fontStyle: "italic" }}>
+                                    Tài liệu: {alert.documentTitle}
+                                  </p>
+                                )}
+
+                                <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNotifOpen(false);
+                                      router.push(alert.suggestionUrl || `/canh-bao-sai-lech?alertId=${alert.alertId}`);
+                                    }}
+                                    className="ld-btn ld-btn-primary ld-btn-sm"
+                                    style={{
+                                      fontSize: 11,
+                                      padding: "4px 8px",
+                                      background: "#087f5b",
+                                      color: "#ffffff",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                    }}
+                                  >
+                                    <Sparkles size={11} />
+                                    <span>Gợi ý sửa tài liệu</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -3017,6 +3176,81 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-APP WARNING ALERT POPUP FROM ADMIN */}
+      {activeWarningNotif && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            backdropFilter: "blur(3px)",
+            zIndex: 9998,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: "100%",
+              maxWidth: 460,
+              background: "#ffffff",
+              borderRadius: 16,
+              border: "2px solid #f59e0b",
+              boxShadow: "0 20px 45px rgba(15, 23, 42, 0.25)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "14px 18px",
+                background: "#fffbeb",
+                borderBottom: "1px solid #fde68a",
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <ShieldAlert size={20} style={{ color: "#d97706", flexShrink: 0 }} />
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#92400e" }}>
+                {activeWarningNotif.title || "Cảnh cáo sử dụng trợ lý AI"}
+              </div>
+            </div>
+            <div style={{ padding: "16px 18px", fontSize: 13.5, lineHeight: 1.55, color: "#1e293b" }}>
+              {activeWarningNotif.message}
+            </div>
+            <div
+              style={{
+                padding: "12px 18px",
+                background: "#f8fafc",
+                borderTop: "1px solid #f1f5f9",
+                display: "flex",
+                justifyContent: "flex-end",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => void handleMarkNotificationRead(activeWarningNotif)}
+                className="ld-btn ld-btn-primary"
+                style={{
+                  background: "#d97706",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  padding: "8px 18px",
+                  borderRadius: 8,
+                }}
+              >
+                Tôi đã hiểu
+              </button>
             </div>
           </div>
         </div>

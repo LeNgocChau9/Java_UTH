@@ -5,10 +5,11 @@ import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AppShell } from "@/components/AppShell";
+import { useSession } from "@/hooks/useSession";
 import { documentService } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
 import type { DocCollection, DocumentDetail, DocumentItem, GroundingEvidenceItem } from "@/types/document";
-import { ExternalLink, Folder, GitCommit, ShieldCheck } from "lucide-react";
+import { ExternalLink, Folder, GitCommit, ShieldCheck, Trash2 } from "lucide-react";
 
 type TocItem = { id: string; level: number; text: string };
 
@@ -81,6 +82,9 @@ function MermaidChart({ chart }: { chart: string }) {
 }
 
 export default function PublicDocsPage() {
+  const { roles } = useSession();
+  const canDelete = roles.includes("ADMIN") || roles.includes("MANAGER");
+
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [collections, setCollections] = useState<DocCollection[]>([]);
   const [repos, setRepos] = useState<RepoItem[]>([]);
@@ -88,6 +92,7 @@ export default function PublicDocsPage() {
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
   const [links, setLinks] = useState<GroundingEvidenceItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -161,10 +166,34 @@ export default function PublicDocsPage() {
     return count === 0 ? base : `${base}-${count}`;
   };
 
+  const handleDeleteDocument = async (docId: number, title: string) => {
+    if (!canDelete || deleting) return;
+    if (!window.confirm(`Bạn có chắc chắn muốn xóa tài liệu "${title}" không?`)) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await documentService.deleteDocument(docId);
+      const remaining = documents.filter((d) => d.docId !== docId);
+      setDocuments(remaining);
+      if (selectedId === docId) {
+        const nextId = remaining[0]?.docId ?? null;
+        setSelectedId(nextId);
+        if (!nextId) {
+          setDetail(null);
+          setLinks([]);
+        }
+      }
+    } catch {
+      setError("Không thể xóa tài liệu này. Vui lòng thử lại.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <AppShell>
-      <div className="mx-auto grid max-w-7xl gap-4 lg:grid-cols-[240px_minmax(0,1fr)_200px]">
-        <aside className="rounded-lg border border-slate-200 bg-white p-3">
+      <div className="grid w-full gap-4 lg:h-[calc(100vh-110px)] lg:grid-cols-[260px_minmax(0,1fr)_220px]">
+        <aside className="rounded-lg border border-slate-200 bg-white p-3 lg:h-full lg:overflow-y-auto">
           <h1 className="px-2 text-sm font-bold text-slate-900">Tài liệu công khai</h1>
           <p className="px-2 pb-2 text-xs text-slate-500">Chỉ các bản đã xuất bản.</p>
           {loading && <p className="px-2 text-xs text-slate-500">Đang tải...</p>}
@@ -197,16 +226,29 @@ export default function PublicDocsPage() {
           </div>
         </aside>
 
-        <article className="min-w-0 rounded-lg border border-slate-200 bg-white p-6">
-          {error && <p className="text-sm text-rose-700">{error}</p>}
+        <article className="min-w-0 rounded-lg border border-slate-200 bg-white p-6 lg:h-full lg:overflow-y-auto">
+          {error && <p className="mb-3 text-sm text-rose-700">{error}</p>}
           {detail && (
             <>
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <h2 className="text-2xl font-bold text-slate-900">{detail.title}</h2>
-                {grounded && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">
-                    <ShieldCheck size={12} /> AST Grounded
-                  </span>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-2xl font-bold text-slate-900">{detail.title}</h2>
+                  {grounded && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                      <ShieldCheck size={12} /> AST Grounded
+                    </span>
+                  )}
+                </div>
+                {canDelete && (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDeleteDocument(detail.docId, detail.title)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 size={13} />
+                    {deleting ? "Đang xóa..." : "Xóa tài liệu"}
+                  </button>
                 )}
               </div>
               <div className="mb-5 flex flex-wrap gap-2 text-xs">
@@ -245,7 +287,7 @@ export default function PublicDocsPage() {
           )}
         </article>
 
-        <aside className="rounded-lg border border-slate-200 bg-white p-3">
+        <aside className="rounded-lg border border-slate-200 bg-white p-3 lg:h-full lg:overflow-y-auto">
           <p className="px-2 text-xs font-bold uppercase tracking-wide text-slate-500">On this page</p>
           <ul className="mt-2 space-y-1">
             {toc.map((item) => (

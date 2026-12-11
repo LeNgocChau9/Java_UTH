@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, Suspense, useMemo, useCallback } from "rea
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
-import { MarkdownViewer } from "@/components/shared/MarkdownViewer";
+import { RichDocEditor } from "@/components/shared/RichDocEditor";
 import { documentService } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
 import type { DocCollection, DocumentDetail, DocumentStatus } from "@/types/document";
@@ -1382,199 +1382,15 @@ function WorkspaceContent() {
           </button>
         )}
 
-        {/* CENTER: SPLIT EDITOR & LIVE PREVIEW */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-          {/* Editor Header Toolbar */}
-          <div
-            style={{
-              height: 36,
-              borderBottom: "1px solid #e2e8f0",
-              backgroundColor: "#ffffff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "0 12px",
+        {/* CENTER: VISUAL WYSIWYG DOCUMENT EDITOR */}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+          <RichDocEditor
+            value={content}
+            onChange={(nextMd) => {
+              setContent(nextMd);
+              setIsDirty(true);
             }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  const ta = textareaRef.current;
-                  if (!ta) return;
-                  const start = ta.selectionStart;
-                  setContent((prev) => prev.slice(0, start) + "\n## " + prev.slice(start));
-                }}
-                className="ld-btn ld-btn-ghost"
-                style={{ padding: "3px 6px" }}
-                title="Thêm Tiêu đề H2"
-              >
-                <Heading2 size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const ta = textareaRef.current;
-                  if (!ta) return;
-                  const start = ta.selectionStart;
-                  const end = ta.selectionEnd;
-                  const sel = content.slice(start, end) || "văn bản đậm";
-                  setContent((prev) => prev.slice(0, start) + `**${sel}**` + prev.slice(end));
-                }}
-                className="ld-btn ld-btn-ghost"
-                style={{ padding: "3px 6px" }}
-                title="In đậm"
-              >
-                <Bold size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const ta = textareaRef.current;
-                  if (!ta) return;
-                  const start = ta.selectionStart;
-                  const end = ta.selectionEnd;
-                  const sel = content.slice(start, end) || "code";
-                  setContent((prev) => prev.slice(0, start) + `\`${sel}\`` + prev.slice(end));
-                }}
-                className="ld-btn ld-btn-ghost"
-                style={{ padding: "3px 6px" }}
-                title="Chèn mã code"
-              >
-                <Code size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const ta = textareaRef.current;
-                  if (!ta) return;
-                  const start = ta.selectionStart;
-                  const tableTmpl = `\n| Cột 1 | Cột 2 | Cột 3 |\n| :--- | :--- | :--- |\n| Giá trị 1 | Giá trị 2 | Giá trị 3 |\n`;
-                  setContent((prev) => prev.slice(0, start) + tableTmpl + prev.slice(start));
-                }}
-                className="ld-btn ld-btn-ghost"
-                style={{ padding: "3px 6px" }}
-                title="Chèn Bảng biểu"
-              >
-                <TableIcon size={14} />
-              </button>
-            </div>
-
-            {/* Split / Edit / Preview Toggle */}
-            <div style={{ display: "flex", gap: 2, background: "#f1f5f9", padding: 2, borderRadius: 6 }}>
-              <button
-                type="button"
-                onClick={() => setPreviewMode("edit")}
-                style={{
-                  border: "none",
-                  padding: "2px 8px",
-                  fontSize: 11,
-                  borderRadius: 4,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  background: previewMode === "edit" ? "#ffffff" : "transparent",
-                  color: previewMode === "edit" ? "#2563eb" : "#64748b",
-                }}
-              >
-                Chỉ Soạn thảo
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode("split")}
-                style={{
-                  border: "none",
-                  padding: "2px 8px",
-                  fontSize: 11,
-                  borderRadius: 4,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  background: previewMode === "split" ? "#ffffff" : "transparent",
-                  color: previewMode === "split" ? "#2563eb" : "#64748b",
-                }}
-              >
-                Chia đôi (Split)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode("preview")}
-                style={{
-                  border: "none",
-                  padding: "2px 8px",
-                  fontSize: 11,
-                  borderRadius: 4,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  background: previewMode === "preview" ? "#ffffff" : "transparent",
-                  color: previewMode === "preview" ? "#2563eb" : "#64748b",
-                }}
-              >
-                Xem trước
-              </button>
-            </div>
-          </div>
-
-          {/* Editor Body */}
-          <div ref={editorBodyRef} style={{ flex: 1, display: "flex", overflow: "hidden", position: "relative" }}>
-            {/* Left: Textarea Editor */}
-            {(previewMode === "split" || previewMode === "edit") && (
-              <div
-                style={{
-                  width: previewMode === "split" ? `${editorSplitPercent}%` : "100%",
-                  borderRight: previewMode === "split" ? "1px solid #e2e8f0" : "none",
-                  backgroundColor: "#ffffff",
-                  display: "flex",
-                  flexShrink: 0,
-                  overflow: "hidden",
-                }}
-              >
-                <textarea
-                  ref={textareaRef}
-                  value={content}
-                  onChange={(e) => {
-                    setContent(e.target.value);
-                    setIsDirty(true);
-                  }}
-                  style={{
-                    flex: 1,
-                    width: "100%",
-                    height: "100%",
-                    padding: 16,
-                    fontFamily: "Consolas, 'Courier New', monospace",
-                    fontSize: 13,
-                    lineHeight: 1.6,
-                    border: "none",
-                    outline: "none",
-                    resize: "none",
-                    color: "#1e293b",
-                  }}
-                  placeholder="Soạn thảo Markdown tại đây..."
-                />
-              </div>
-            )}
-
-            {previewMode === "split" && (
-              <ResizerHandle
-                isDragging={activeDrag === "editor"}
-                onMouseDown={() => setActiveDrag("editor")}
-                title="Kéo qua lại để điều chỉnh tỷ lệ Soạn thảo / Xem trước"
-              />
-            )}
-
-            {/* Right: Live Preview */}
-            {(previewMode === "split" || previewMode === "preview") && (
-              <div
-                style={{
-                  flex: 1,
-                  padding: 24,
-                  overflowY: "auto",
-                  backgroundColor: "#ffffff",
-                  minWidth: 0,
-                }}
-              >
-                <MarkdownViewer content={content} />
-              </div>
-            )}
-          </div>
+          />
         </div>
 
         {/* Resizer for Right Drawer */}

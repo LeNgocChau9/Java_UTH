@@ -144,7 +144,7 @@ public class TextToSqlChatMessageProcessor implements ChatMessageProcessor {
                 : "Vai trò **" + userRole + "** không có quyền truy vấn thông tin hệ thống này.";
         String provider = resp != null && resp.get("provider") != null ? String.valueOf(resp.get("provider")) : "policy";
         String model = resp != null && resp.get("model") != null ? String.valueOf(resp.get("model")) : "Role Guard";
-        return new ChatProcessResult(reply, "GENERAL", null, provider, model, true);
+        return new ChatProcessResult(reply, "ROLE_RESTRICTED", null, provider, model, true);
     }
 
     private String resolveActiveRole(Long userId) {

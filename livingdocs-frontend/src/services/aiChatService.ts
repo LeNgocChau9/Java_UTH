@@ -240,6 +240,16 @@ export const aiChatService = {
     );
     return res.data;
   },
+
+  async restoreAdminChatBatch(
+    conversationIds: number[]
+  ): Promise<{ success: boolean; restoredCount: number; restoredIds: number[] }> {
+    const res = await apiClient.post<{ success: boolean; restoredCount: number; restoredIds: number[] }>(
+      "/api/v1/admin/ai-chat-logs/restore-batch",
+      { conversationIds }
+    );
+    return res.data;
+  },
 };
 
 export interface AdminChatSessionLog {

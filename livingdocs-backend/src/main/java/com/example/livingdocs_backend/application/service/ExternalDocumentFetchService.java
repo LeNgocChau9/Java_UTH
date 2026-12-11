@@ -316,8 +316,41 @@ public class ExternalDocumentFetchService {
     }
 
     public String fetchGoogleDocsPublic(String urlOrId) {
-        String exportUrl = resolveGoogleDocsExportUrl(urlOrId);
-        HttpResponse<String> response = executeGet(exportUrl, Map.of(
+        String txtUrl = resolveGoogleDocsExportUrl(urlOrId);
+        String htmlUrl = txtUrl.contains("format=txt") ? txtUrl.replace("format=txt", "format=html") : txtUrl;
+        if (!htmlUrl.equals(txtUrl)) {
+            try {
+                HttpResponse<String> htmlResp = executeGet(htmlUrl, Map.of(
+                        "Accept", "text/html, */*",
+                        "User-Agent", "LivingDocs-MCP-Importer/1.0"
+                ));
+                if (htmlResp.statusCode() == 401 || htmlResp.statusCode() == 403) {
+                    throw new IllegalArgumentException(
+                            "Không thể truy cập Google Docs (HTTP " + htmlResp.statusCode() + "). " +
+                            "Vui lòng bật chia sẻ công khai 'Bất kỳ ai có đường liên kết đều có thể xem'."
+                    );
+                }
+                if (htmlResp.statusCode() >= 200 && htmlResp.statusCode() < 300 && StringUtils.hasText(htmlResp.body())) {
+                    String htmlBody = htmlResp.body();
+                    String lowerHtml = htmlBody.toLowerCase(Locale.ROOT);
+                    if (lowerHtml.contains("accounts.google.com") || lowerHtml.contains("servicelogin")) {
+                        throw new IllegalArgumentException(
+                                "Google Docs yêu cầu đăng nhập. Vui lòng chuyển quyền chia sẻ sang 'Bất kỳ ai có đường liên kết đều có thể xem'."
+                        );
+                    }
+                    String md = htmlToMarkdown(htmlBody);
+                    if (StringUtils.hasText(md)) {
+                        return md;
+                    }
+                }
+            } catch (IllegalArgumentException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                log.debug("[ExternalDocumentFetchService] Fallback sang Google Docs txt: {}", ex.getMessage());
+            }
+        }
+
+        HttpResponse<String> response = executeGet(txtUrl, Map.of(
                 "Accept", "text/plain, */*",
                 "User-Agent", "LivingDocs-MCP-Importer/1.0"
         ));
@@ -327,7 +360,7 @@ public class ExternalDocumentFetchService {
                     "Vui lòng bật chia sẻ công khai 'Bất kỳ ai có đường liên kết đều có thể xem'."
             );
         }
-        ensureSuccess(response, "Google Docs", exportUrl);
+        ensureSuccess(response, "Google Docs", txtUrl);
         String body = response.body();
         if (!StringUtils.hasText(body)) {
             throw new IllegalArgumentException("Tài liệu Google Docs không có nội dung văn bản.");
@@ -646,9 +679,14 @@ public class ExternalDocumentFetchService {
         if (!StringUtils.hasText(html)) {
             return "";
         }
-        String text = html
+        String cleaned = html
+                .replaceAll("(?is)<head[^>]*>.*?</head>", "")
                 .replaceAll("(?is)<script[^>]*>.*?</script>", "")
-                .replaceAll("(?is)<style[^>]*>.*?</style>", "")
+                .replaceAll("(?is)<style[^>]*>.*?</style>", "");
+
+        cleaned = convertHtmlTablesToMarkdown(cleaned);
+
+        String text = cleaned
                 .replaceAll("(?i)<h1[^>]*>", "\n# ")
                 .replaceAll("(?i)</h1>", "\n\n")
                 .replaceAll("(?i)<h2[^>]*>", "\n## ")
@@ -666,15 +704,84 @@ public class ExternalDocumentFetchService {
                 .replaceAll("(?i)<br\\s*/?>", "\n")
                 .replaceAll("(?i)</p>", "\n\n")
                 .replaceAll("(?i)<p[^>]*>", "")
-                .replaceAll("(?s)<[^>]+>", "")
+                .replaceAll("(?s)<[^>]+>", "");
+        return decodeHtmlEntities(text)
+                .replaceAll("\n{3,}", "\n\n")
+                .trim();
+    }
+
+    private String convertHtmlTablesToMarkdown(String html) {
+        Pattern tablePattern = Pattern.compile("(?is)<table[^>]*>(.*?)</table>");
+        Pattern rowPattern = Pattern.compile("(?is)<tr[^>]*>(.*?)</tr>");
+        Pattern cellPattern = Pattern.compile("(?is)<t[hd][^>]*>(.*?)</t[hd]>");
+
+        Matcher tm = tablePattern.matcher(html);
+        StringBuffer out = new StringBuffer();
+        while (tm.find()) {
+            String tableInner = tm.group(1);
+            List<List<String>> rows = new ArrayList<>();
+            int maxCols = 0;
+
+            Matcher rm = rowPattern.matcher(tableInner);
+            while (rm.find()) {
+                List<String> cells = new ArrayList<>();
+                Matcher cm = cellPattern.matcher(rm.group(1));
+                while (cm.find()) {
+                    String rawCell = cm.group(1)
+                            .replaceAll("(?i)<br\\s*/?>", " ")
+                            .replaceAll("(?i)</p>|</div>|</li>", " ")
+                            .replaceAll("(?s)<[^>]+>", "");
+                    String cleanCell = decodeHtmlEntities(rawCell)
+                            .replace("|", "\\|")
+                            .replaceAll("\\s+", " ")
+                            .trim();
+                    cells.add(cleanCell);
+                }
+                if (!cells.isEmpty()) {
+                    maxCols = Math.max(maxCols, cells.size());
+                    rows.add(cells);
+                }
+            }
+
+            if (rows.isEmpty() || maxCols == 0) {
+                tm.appendReplacement(out, "\n");
+                continue;
+            }
+
+            StringBuilder mdTable = new StringBuilder("\n\n");
+            for (int r = 0; r < rows.size(); r++) {
+                List<String> row = rows.get(r);
+                mdTable.append("|");
+                for (int c = 0; c < maxCols; c++) {
+                    String val = c < row.size() ? row.get(c) : "";
+                    mdTable.append(" ").append(val).append(" |");
+                }
+                mdTable.append("\n");
+                if (r == 0) {
+                    mdTable.append("|");
+                    for (int c = 0; c < maxCols; c++) {
+                        mdTable.append(" --- |");
+                    }
+                    mdTable.append("\n");
+                }
+            }
+            mdTable.append("\n");
+            tm.appendReplacement(out, Matcher.quoteReplacement(mdTable.toString()));
+        }
+        tm.appendTail(out);
+        return out.toString();
+    }
+
+    private String decodeHtmlEntities(String text) {
+        if (text == null) return "";
+        return text
                 .replace("&nbsp;", " ")
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
                 .replace("&amp;", "&")
                 .replace("&quot;", "\"")
                 .replace("&#39;", "'")
-                .replaceAll("\n{3,}", "\n\n");
-        return text.trim();
+                .replace("&#x27;", "'");
     }
 
     private HttpResponse<String> executeGet(String url, Map<String, String> headers) {

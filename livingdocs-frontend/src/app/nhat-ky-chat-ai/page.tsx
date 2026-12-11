@@ -67,7 +67,11 @@ export default function AdminAiChatLogsPage() {
 
   const [warnTarget, setWarnTarget] = useState<{ userId: number; userName: string | null; userEmail: string | null } | null>(null);
   const [warnReason, setWarnReason] = useState("");
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
+  const [selectedRestoreIds, setSelectedRestoreIds] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
+
+  const deletedSessions = sessions.filter((s) => s.userDeleted);
 
   const loadAll = useCallback(async (query = search) => {
     setLoading(true);
@@ -155,6 +159,25 @@ export default function AdminAiChatLogsPage() {
     }
   };
 
+  const handleBatchRestore = async () => {
+    if (selectedRestoreIds.length === 0) return;
+    setSubmitting(true);
+    try {
+      const res = await aiChatService.restoreAdminChatBatch(selectedRestoreIds);
+      setFeedback({
+        type: "ok",
+        text: `Đã khôi phục ${res.restoredCount} phiên chat đã chọn.`,
+      });
+      setShowRestoreModal(false);
+      setSelectedRestoreIds([]);
+      await loadAll();
+    } catch {
+      setFeedback({ type: "err", text: "Không thể khôi phục các phiên chat đã chọn." });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmitWarn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!warnTarget?.userId) return;
@@ -180,21 +203,36 @@ export default function AdminAiChatLogsPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-7xl space-y-5">
+      <div className="w-full space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <Bot className="text-emerald-700" size={24} />
             Nhật ký chat AI
           </h1>
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            Làm mới
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && deletedSessions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRestoreIds([]);
+                  setShowRestoreModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <RotateCcw size={14} />
+                Khôi phục chọn lọc ({deletedSessions.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadAll()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+              Làm mới
+            </button>
+          </div>
         </div>
 
         {!isAdmin ? (
@@ -273,18 +311,18 @@ export default function AdminAiChatLogsPage() {
                 </form>
 
                 <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                  <table className="min-w-full divide-y divide-slate-200 text-sm">
-                    <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
+                  <table className="w-full divide-y divide-slate-200 text-xs">
+                    <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase text-slate-500">
                       <tr>
-                        <th className="px-4 py-3">Phiên</th>
-                        <th className="px-4 py-3">Người dùng</th>
-                        <th className="px-4 py-3">Địa chỉ IP</th>
-                        <th className="px-4 py-3">Kênh AI</th>
-                        <th className="px-4 py-3">Câu hỏi gần nhất</th>
-                        <th className="px-4 py-3 text-center">Vi phạm</th>
-                        <th className="px-4 py-3">Cập nhật</th>
-                        <th className="px-4 py-3">Quyền AI</th>
-                        <th className="px-4 py-3 text-right">Thao tác</th>
+                        <th className="px-2.5 py-2.5">Phiên</th>
+                        <th className="px-2.5 py-2.5">Người dùng</th>
+                        <th className="px-2.5 py-2.5">IP</th>
+                        <th className="px-2.5 py-2.5">Kênh</th>
+                        <th className="px-2.5 py-2.5">Câu hỏi gần nhất</th>
+                        <th className="px-2.5 py-2.5 text-center">Vi phạm</th>
+                        <th className="px-2.5 py-2.5">Cập nhật</th>
+                        <th className="px-2.5 py-2.5">Quyền</th>
+                        <th className="px-2.5 py-2.5 text-right">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -303,9 +341,9 @@ export default function AdminAiChatLogsPage() {
                       ) : (
                         sessions.map((s) => (
                           <tr key={s.conversationId} className="hover:bg-slate-50/70">
-                            <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                            <td className="px-2.5 py-2.5 font-mono text-xs text-slate-600 align-top">
                               #{s.conversationId}
-                              <div className="text-[11px] text-slate-400">
+                              <div className="text-[11px] text-slate-400 whitespace-nowrap">
                                 {s.messageCount} tin • {s.totalTokens.toLocaleString("vi-VN")} tok
                               </div>
                               {s.userDeleted && (
@@ -314,11 +352,11 @@ export default function AdminAiChatLogsPage() {
                                 </span>
                               )}
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-2.5 py-2.5 align-top">
                               {s.userId ? (
-                                <div>
-                                  <div className="font-semibold text-slate-900">{s.userName || "User #" + s.userId}</div>
-                                  <div className="text-xs text-slate-500">{s.userEmail}</div>
+                                <div className="max-w-[180px]">
+                                  <div className="truncate font-semibold text-slate-900">{s.userName || "User #" + s.userId}</div>
+                                  <div className="truncate text-[11px] text-slate-500">{s.userEmail}</div>
                                   <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                                     {s.userRole}
                                   </span>
@@ -332,59 +370,59 @@ export default function AdminAiChatLogsPage() {
                                 </div>
                               )}
                             </td>
-                            <td className="px-4 py-3 font-mono text-xs text-slate-700">{s.clientIp}</td>
-                            <td className="px-4 py-3 text-xs font-medium text-slate-700">{sourceLabel(s.source)}</td>
-                            <td className="px-4 py-3 max-w-xs">
+                            <td className="px-2.5 py-2.5 font-mono text-[11px] text-slate-700 align-top whitespace-nowrap">{s.clientIp}</td>
+                            <td className="px-2.5 py-2.5 text-[11px] font-medium text-slate-700 align-top whitespace-nowrap">{sourceLabel(s.source)}</td>
+                            <td className="px-2.5 py-2.5 max-w-[200px] align-top">
                               <div className="truncate text-xs text-slate-700" title={s.lastQuestion || s.title || ""}>
                                 {s.lastQuestion || s.title || "—"}
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-center">
+                            <td className="px-2.5 py-2.5 text-center align-top whitespace-nowrap">
                               {s.hasViolation ? (
                                 <span
-                                  className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-700"
+                                  className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700"
                                   title="Phát hiện câu hỏi vượt quyền hoặc quá ngưỡng token"
                                 >
-                                  <Check size={12} /> Vi phạm ({s.violationCount})
+                                  <Check size={11} /> Vi phạm ({s.violationCount})
                                 </span>
                               ) : (
                                 <span className="text-xs text-slate-400">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                            <td className="px-2.5 py-2.5 text-[11px] text-slate-500 align-top whitespace-nowrap">
                               {formatDateTime(s.updatedAt)}
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-2.5 py-2.5 align-top whitespace-nowrap">
                               {!s.userId ? (
-                                <span className="text-xs text-slate-400">Theo IP (3 lượt)</span>
+                                <span className="text-[11px] text-slate-400">Theo IP (3 lượt)</span>
                               ) : s.aiBlocked ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
-                                  <Lock size={11} /> Đã khóa AI
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                                  <Lock size={10} /> Đã khóa
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
                                   Đang mở
                                 </span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
+                            <td className="px-2.5 py-2.5 text-right align-top">
+                              <div className="flex flex-wrap items-center justify-end gap-1 min-w-[165px]">
                                 <button
                                   type="button"
                                   onClick={() => void handleOpenMessages(s)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                                 >
-                                  <Eye size={13} /> Xem chat
+                                  <Eye size={12} /> Xem
                                 </button>
                                 {s.userDeleted && (
                                   <button
                                     type="button"
                                     disabled={submitting}
                                     onClick={() => void handleRestoreConversation(s)}
-                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                                    className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
                                     title="Khôi phục đoạn chat này về lịch sử của người dùng"
                                   >
-                                    <RotateCcw size={13} /> Khôi phục
+                                    <RotateCcw size={12} /> Khôi phục
                                   </button>
                                 )}
                                 {s.userId && (
@@ -396,21 +434,21 @@ export default function AdminAiChatLogsPage() {
                                         setWarnTarget({ userId: s.userId!, userName: s.userName, userEmail: s.userEmail });
                                         setWarnReason("");
                                       }}
-                                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                                      className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
                                     >
-                                      <AlertTriangle size={13} /> Cảnh cáo
+                                      <AlertTriangle size={12} /> Cảnh cáo
                                     </button>
                                     <button
                                       type="button"
                                       disabled={submitting}
                                       onClick={() => void handleToggleLock(s.userId, s.aiBlocked, s.userEmail)}
-                                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-white ${
+                                      className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-white ${
                                         s.aiBlocked
                                           ? "bg-emerald-600 hover:bg-emerald-700"
                                           : "bg-rose-600 hover:bg-rose-700"
                                       }`}
                                     >
-                                      {s.aiBlocked ? <Unlock size={13} /> : <Lock size={13} />}
+                                      {s.aiBlocked ? <Unlock size={12} /> : <Lock size={12} />}
                                       {s.aiBlocked ? "Mở AI" : "Khóa AI"}
                                     </button>
                                   </>
@@ -659,6 +697,101 @@ export default function AdminAiChatLogsPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal chọn phiên chat đã xóa để khôi phục */}
+      {showRestoreModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <RotateCcw className="text-emerald-700" size={18} />
+                Chọn phiên chat để khôi phục ({deletedSessions.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowRestoreModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span>Đánh dấu các phiên chat mà người dùng đã xóa bạn muốn khôi phục lại:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedRestoreIds.length === deletedSessions.length) {
+                    setSelectedRestoreIds([]);
+                  } else {
+                    setSelectedRestoreIds(deletedSessions.map((s) => s.conversationId));
+                  }
+                }}
+                className="font-semibold text-emerald-700 hover:underline"
+              >
+                {selectedRestoreIds.length === deletedSessions.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+              </button>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {deletedSessions.map((s) => {
+                const checked = selectedRestoreIds.includes(s.conversationId);
+                return (
+                  <label
+                    key={s.conversationId}
+                    className={`flex items-start gap-3 p-3 text-xs cursor-pointer transition ${
+                      checked ? "bg-emerald-50/70" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedRestoreIds((prev) =>
+                          prev.includes(s.conversationId)
+                            ? prev.filter((id) => id !== s.conversationId)
+                            : [...prev, s.conversationId]
+                        )
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900">
+                          #{s.conversationId} • {s.userName || s.userEmail || "Khách"} ({s.userRole})
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {s.messageCount} tin • {formatDateTime(s.updatedAt)}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-slate-600">{s.lastQuestion || s.title || "—"}</p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowRestoreModal(false)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={submitting || selectedRestoreIds.length === 0}
+                onClick={() => void handleBatchRestore()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <RotateCcw size={13} />
+                {submitting ? "Đang khôi phục..." : `Khôi phục (${selectedRestoreIds.length})`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </AppShell>

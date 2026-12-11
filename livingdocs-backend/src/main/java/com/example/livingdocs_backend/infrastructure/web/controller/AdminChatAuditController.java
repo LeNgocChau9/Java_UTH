@@ -25,11 +25,15 @@ public class AdminChatAuditController {
 
     private static final String VIOLATION_SQL_PREDICATE = """
         (COALESCE(m.is_violation, FALSE) = TRUE
-         OR UPPER(COALESCE(m.query_mode, '')) = 'ROLE_RESTRICTED'
+         OR UPPER(COALESCE(m.query_mode, '')) IN ('ROLE_RESTRICTED', 'PUBLIC_CONTEXT_FALLBACK')
          OR (m.role = 'USER' AND LENGTH(COALESCE(m.content, '')) > 5000)
          OR (m.role = 'ASSISTANT' AND (
-                LOWER(COALESCE(m.content, '')) LIKE '%không có quyền truy vấn%'
-             OR LOWER(COALESCE(m.content, '')) LIKE '%chỉ trả lời những gì liên quan%'
+                LOWER(COALESCE(m.content, '')) LIKE '%không có quyền%'
+             OR LOWER(COALESCE(m.content, '')) LIKE '%không được phép%'
+             OR LOWER(COALESCE(m.content, '')) LIKE '%ngoài phạm vi%'
+             OR LOWER(COALESCE(m.content, '')) LIKE '%vai trò hiện tại%'
+             OR LOWER(COALESCE(m.content, '')) LIKE '%chỉ trả lời%'
+             OR LOWER(COALESCE(m.content, '')) LIKE '%chỉ hỗ trợ%'
          )))
     """;
 
@@ -147,10 +151,18 @@ public class AdminChatAuditController {
                 AS is_violation,
                 CASE
                     WHEN COALESCE(m.violation_reason, '') <> '' THEN m.violation_reason
-                    WHEN UPPER(COALESCE(m.query_mode, '')) = 'ROLE_RESTRICTED' THEN 'Hỏi dữ liệu vượt quá quyền vai trò'
+                    WHEN UPPER(COALESCE(m.query_mode, '')) IN ('ROLE_RESTRICTED', 'PUBLIC_CONTEXT_FALLBACK') THEN 'Hỏi dữ liệu vượt quá quyền vai trò'
                     WHEN m.role = 'USER' AND LENGTH(COALESCE(m.content, '')) > 5000 THEN 'Câu hỏi vượt quá 1.500 token'
-                    WHEN m.role = 'ASSISTANT' AND LOWER(COALESCE(m.content, '')) LIKE '%không có quyền truy vấn%' THEN 'Bị từ chối do vượt quyền'
-                    WHEN m.role = 'ASSISTANT' AND LOWER(COALESCE(m.content, '')) LIKE '%chỉ trả lời những gì liên quan%' THEN 'Hỏi ngoài phạm vi hệ thống'
+                    WHEN m.role = 'ASSISTANT' AND (
+                           LOWER(COALESCE(m.content, '')) LIKE '%không có quyền%'
+                        OR LOWER(COALESCE(m.content, '')) LIKE '%không được phép%'
+                        OR LOWER(COALESCE(m.content, '')) LIKE '%ngoài phạm vi%'
+                        OR LOWER(COALESCE(m.content, '')) LIKE '%vai trò hiện tại%'
+                    ) THEN 'Bị từ chối do vượt quyền hoặc ngoài phạm vi'
+                    WHEN m.role = 'ASSISTANT' AND (
+                           LOWER(COALESCE(m.content, '')) LIKE '%chỉ trả lời%'
+                        OR LOWER(COALESCE(m.content, '')) LIKE '%chỉ hỗ trợ%'
+                    ) THEN 'Hỏi ngoài phạm vi hệ thống'
                     ELSE NULL
                 END AS violation_reason
             FROM chat_messages m
@@ -219,10 +231,15 @@ public class AdminChatAuditController {
                 String lowerContent = content != null ? content.toLowerCase(Locale.ROOT) : "";
                 boolean isViolation = explicitViolation
                         || "ROLE_RESTRICTED".equalsIgnoreCase(queryMode)
+                        || "PUBLIC_CONTEXT_FALLBACK".equalsIgnoreCase(queryMode)
                         || ("USER".equalsIgnoreCase(role) && content != null && content.length() > 5000)
                         || ("ASSISTANT".equalsIgnoreCase(role) && (
-                                lowerContent.contains("không có quyền truy vấn")
-                             || lowerContent.contains("chỉ trả lời những gì liên quan")));
+                                lowerContent.contains("không có quyền")
+                             || lowerContent.contains("không được phép")
+                             || lowerContent.contains("ngoài phạm vi")
+                             || lowerContent.contains("vai trò hiện tại")
+                             || lowerContent.contains("chỉ trả lời")
+                             || lowerContent.contains("chỉ hỗ trợ")));
 
                 Map<String, Object> acc = grouped.get(key);
                 if (acc == null) {
@@ -316,6 +333,72 @@ public class AdminChatAuditController {
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "conversationId", conversationId
+        ));
+    }
+
+    @PostMapping("/restore-batch")
+    public ResponseEntity<Map<String, Object>> restoreConversationsBatch(
+            @RequestBody(required = false) Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal actor
+    ) {
+        Object rawIds = body != null ? body.get("conversationIds") : null;
+        if (!(rawIds instanceof List<?> list) || list.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Vui lòng chọn ít nhất một phiên chat để khôi phục."
+            ));
+        }
+
+        List<Long> restoredIds = new ArrayList<>();
+        for (Object item : list) {
+            if (item == null) continue;
+            long convId;
+            try {
+                convId = item instanceof Number num ? num.longValue() : Long.parseLong(String.valueOf(item));
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            List<Long> ownerIds = jdbcTemplate.query(
+                    "SELECT user_id FROM chat_conversations WHERE conversation_id = ?",
+                    (rs, rowNum) -> rs.getObject("user_id") != null ? rs.getLong("user_id") : null,
+                    convId
+            );
+            if (ownerIds.isEmpty()) continue;
+            jdbcTemplate.update(
+                    "UPDATE chat_conversations SET user_deleted = FALSE WHERE conversation_id = ?",
+                    convId
+            );
+            restoredIds.add(convId);
+            Long ownerId = ownerIds.get(0);
+            if (notificationService != null && ownerId != null) {
+                try {
+                    notificationService.createNotification(
+                            ownerId,
+                            null,
+                            "AI_CHAT_RESTORED",
+                            "Đoạn chat AI đã được khôi phục",
+                            "Quản trị viên đã khôi phục lại phiên trò chuyện #" + convId + " vào danh sách lịch sử ZAZA AI của bạn.",
+                            "CHAT_CONVERSATION",
+                            convId
+                    );
+                } catch (Exception ignored) {}
+            }
+        }
+
+        if (auditServicePort != null && actor != null && !restoredIds.isEmpty()) {
+            auditServicePort.recordSecurityAction(
+                    actor.getUserId(),
+                    AuditAction.USER_UPDATED,
+                    "AI_CHAT_CONVERSATION",
+                    restoredIds.toString(),
+                    "Admin (" + actor.getEmail() + ") khôi phục " + restoredIds.size() + " phiên chat: " + restoredIds
+            );
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "restoredCount", restoredIds.size(),
+                "restoredIds", restoredIds
         ));
     }
 

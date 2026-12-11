@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, Suspense, useMemo, useCallback } from "rea
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
+import { RichDocEditor } from "@/components/shared/RichDocEditor";
 import { MarkdownViewer } from "@/components/shared/MarkdownViewer";
 import { documentService, downloadMarkdownFile, saveBlob } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
@@ -1804,335 +1805,97 @@ function EditorContent() {
         )}
       </div>
 
-      {/* Thanh Công cụ Định dạng Markdown & Điều khiển Chế độ xem */}
+      {/* TRÌNH SOẠN THẢO TRỰC QUAN KIỂU WORD / GOOGLE DOCS */}
       <div
         style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 8,
-          background: "#ffffff",
-          padding: "8px 14px",
-          borderRadius: "8px 8px 0 0",
           border: "1px solid var(--color-border)",
-          borderBottom: "none",
-        }}
-      >
-        {/* Nhóm nút format */}
-        <div style={{ display: "flex", alignItems: "center", gap: 3, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("# ", "", "Tiêu đề lớn")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Heading 1"
-          >
-            <Heading1 size={15} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("## ", "", "Tiêu đề cấp 2")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Heading 2"
-          >
-            <Heading2 size={15} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("### ", "", "Tiêu đề cấp 3")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Heading 3"
-          >
-            <Heading3 size={15} />
-          </button>
-
-          <div style={{ width: 1, height: 18, background: "var(--color-border)", margin: "0 4px" }} />
-
-          <button
-            type="button"
-            onClick={() => insertMarkdown("**", "**", "chữ đậm")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="In đậm (Bold)"
-          >
-            <Bold size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("*", "*", "chữ nghiêng")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="In nghiêng (Italic)"
-          >
-            <Italic size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("~~", "~~", "chữ gạch ngang")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Gạch ngang"
-          >
-            <Strikethrough size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("`", "`", "code_inline")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Code một dòng"
-          >
-            <Code size={14} />
-          </button>
-
-          <div style={{ width: 1, height: 18, background: "var(--color-border)", margin: "0 4px" }} />
-
-          <button
-            type="button"
-            onClick={() => insertMarkdown("```typescript\n// Mã nguồn\n", "\n```\n")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Khối mã (Code block)"
-          >
-            <FileCode size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("- ", "", "Mục danh sách")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Danh sách dấu chấm"
-          >
-            <List size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("1. ", "", "Mục thứ nhất")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Danh sách đánh số"
-          >
-            <ListOrdered size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("- [ ] ", "", "Nhiệm vụ cần làm")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Danh sách kiểm tra (Task list)"
-          >
-            <CheckSquare size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("> ", "", "Trích dẫn quan trọng")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Khối trích dẫn (Blockquote)"
-          >
-            <Quote size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              insertMarkdown(
-                "\n| Cột 1 | Cột 2 | Cột 3 |\n| :--- | :--- | :--- |\n| Giá trị A | Giá trị B | Giá trị C |\n"
-              )
-            }
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Chèn bảng (Table)"
-          >
-            <TableIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => insertMarkdown("[", "](https://example.com)", "Tên liên kết")}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Chèn link"
-          >
-            <LinkIcon size={14} />
-          </button>
-
-          <div style={{ width: 1, height: 18, background: "var(--color-border)", margin: "0 4px" }} />
-
-          {/* Chèn Mẫu Template có sẵn */}
-          <div style={{ position: "relative" }}>
-            <button
-              type="button"
-              onClick={() => setShowTemplateDropdown(!showTemplateDropdown)}
-              className="ld-btn ld-btn-ghost ld-btn-sm"
-              style={{ color: "#087f5b" }}
-            >
-              <Sparkles size={13} />
-              <span>Chèn mẫu</span>
-              <ChevronDown size={11} />
-            </button>
-            {showTemplateDropdown && (
-              <div
-                style={{
-                  position: "absolute",
-                  top: "100%",
-                  left: 0,
-                  zIndex: 50,
-                  marginTop: 4,
-                  background: "#ffffff",
-                  borderRadius: 6,
-                  border: "1px solid var(--color-border)",
-                  boxShadow: "0 4px 14px rgba(0,0,0,0.1)",
-                  minWidth: 240,
-                  maxHeight: 280,
-                  overflowY: "auto",
-                }}
-              >
-                {availableTemplates.length === 0 ? (
-                  <div style={{ padding: "10px 12px", fontSize: 12, color: "#94a3b8" }}>
-                    Chưa có mẫu tài liệu nào
-                  </div>
-                ) : (
-                  availableTemplates.map((tpl, i) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => handleApplyTemplate(tpl)}
-                      style={{
-                        width: "100%",
-                        padding: "8px 12px",
-                        textAlign: "left",
-                        fontSize: 12,
-                        background: "transparent",
-                        border: "none",
-                        cursor: "pointer",
-                        borderBottom: i < availableTemplates.length - 1 ? "1px solid #f1f5f9" : "none",
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                    >
-                      <div style={{ fontWeight: 600, color: "#0f172a" }}>{tpl.name}</div>
-                      <div style={{ fontSize: 10, color: "#64748b" }}>{tpl.type}</div>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Chuyển đổi Chế độ xem: Chia đôi (Split) / Chỉ Soạn thảo / Chỉ Xem trước */}
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <button
-            type="button"
-            onClick={() => setViewMode("split")}
-            className={`ld-btn ld-btn-sm ${viewMode === "split" ? "ld-btn-primary" : "ld-btn-ghost"}`}
-            title="Chế độ chia đôi (Split View: Edit bên trái, Preview bên phải)"
-          >
-            <Columns size={14} />
-            <span>Chia đôi</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("editor")}
-            className={`ld-btn ld-btn-sm ${viewMode === "editor" ? "ld-btn-primary" : "ld-btn-ghost"}`}
-            title="Chỉ hiển thị khung soạn thảo"
-          >
-            <FileText size={14} />
-            <span>Soạn thảo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("preview")}
-            className={`ld-btn ld-btn-sm ${viewMode === "preview" ? "ld-btn-primary" : "ld-btn-ghost"}`}
-            title="Chỉ hiển thị khung xem trước"
-          >
-            <Maximize2 size={14} />
-            <span>Xem trước</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="ld-btn ld-btn-ghost ld-btn-sm"
-            title="Sao chép toàn bộ Markdown"
-          >
-            {copied ? <Check size={14} style={{ color: "#087f5b" }} /> : <Copy size={14} />}
-          </button>
-        </div>
-      </div>
-
-      {/* KHUNG SOẠN THẢO VÀ XEM TRƯỚC (SPLIT-VIEW) */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            viewMode === "split"
-              ? "1fr 1fr"
-              : viewMode === "editor"
-              ? "1fr"
-              : "1fr",
-          border: "1px solid var(--color-border)",
-          borderRadius: "0 0 8px 8px",
+          borderRadius: 8,
           background: "#ffffff",
           minHeight: "65vh",
+          display: "flex",
+          flexDirection: "column",
           overflow: "hidden",
         }}
       >
-        {/* PANE BÊN TRÁI: KHUNG SOẠN THẢO MARKDOWN */}
-        {(viewMode === "split" || viewMode === "editor") && (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              borderRight: viewMode === "split" ? "1px solid var(--color-border)" : "none",
-              background: "#ffffff",
-            }}
-          >
-            <div
-              style={{
-                padding: "6px 14px",
-                fontSize: 11,
-                fontWeight: 600,
-                color: "var(--color-text-secondary)",
-                background: "var(--color-muted)",
-                borderBottom: "1px solid var(--color-border)",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <span>TRÌNH SOẠN THẢO MARKDOWN (CHỈNH SỬA)</span>
-              <span>Hỗ trợ Markdown & GFM</span>
-            </div>
-
-            <textarea
-              ref={textareaRef}
-              value={content}
-              onChange={(e) => {
-                setContent(e.target.value);
-                setIsDirty(true);
-              }}
-              onKeyDown={(e) => {
-                // Nhấn Tab để chèn 2 dấu cách thay vì nhảy focus
-                if (e.key === "Tab") {
-                  e.preventDefault();
-                  const start = e.currentTarget.selectionStart;
-                  const end = e.currentTarget.selectionEnd;
-                  const newContent = content.substring(0, start) + "  " + content.substring(end);
-                  setContent(newContent);
-                  setIsDirty(true);
-                  setTimeout(() => {
-                    if (textareaRef.current) {
-                      textareaRef.current.selectionStart = textareaRef.current.selectionEnd = start + 2;
-                    }
-                  }, 0);
-                }
-              }}
-              placeholder="Bắt đầu nhập nội dung Markdown tại đây..."
-              style={{
-                flex: 1,
-                width: "100%",
-                minHeight: 520,
-                padding: "16px 20px",
-                fontFamily: "var(--font-mono)",
-                fontSize: 13.5,
-                lineHeight: 1.7,
-                color: "var(--color-text-primary)",
-                background: "#fafbfc",
-                border: "none",
-                outline: "none",
-                resize: "none",
-              }}
-            />
-
-            {/* Thanh Trạng thái dòng & từ ở đáy khung soạn thảo */}
+        <RichDocEditor
+          value={content}
+          onChange={(nextMd) => {
+            setContent(nextMd);
+            setIsDirty(true);
+          }}
+          minHeight={540}
+          rightToolbarSlot={
+            <>
+              <div style={{ position: "relative" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowTemplateDropdown(!showTemplateDropdown)}
+                  className="ld-btn ld-btn-ghost ld-btn-sm"
+                  style={{ color: "#087f5b" }}
+                >
+                  <Sparkles size={13} />
+                  <span>Chèn mẫu</span>
+                  <ChevronDown size={11} />
+                </button>
+                {showTemplateDropdown && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: "100%",
+                      right: 0,
+                      zIndex: 50,
+                      marginTop: 4,
+                      background: "#ffffff",
+                      borderRadius: 6,
+                      border: "1px solid var(--color-border)",
+                      boxShadow: "0 4px 14px rgba(0,0,0,0.1)",
+                      minWidth: 240,
+                      maxHeight: 280,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {availableTemplates.length === 0 ? (
+                      <div style={{ padding: "10px 12px", fontSize: 12, color: "#94a3b8" }}>
+                        Chưa có mẫu tài liệu nào
+                      </div>
+                    ) : (
+                      availableTemplates.map((tpl, i) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => handleApplyTemplate(tpl)}
+                          style={{
+                            width: "100%",
+                            padding: "8px 12px",
+                            textAlign: "left",
+                            fontSize: 12,
+                            background: "transparent",
+                            border: "none",
+                            cursor: "pointer",
+                            borderBottom: i < availableTemplates.length - 1 ? "1px solid #f1f5f9" : "none",
+                          }}
+                          onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                          onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                        >
+                          <div style={{ fontWeight: 600, color: "#0f172a" }}>{tpl.name}</div>
+                          <div style={{ fontSize: 10, color: "#64748b" }}>{tpl.type}</div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="ld-btn ld-btn-ghost ld-btn-sm"
+                title="Sao chép nội dung"
+              >
+                {copied ? <Check size={14} style={{ color: "#087f5b" }} /> : <Copy size={14} />}
+              </button>
+            </>
+          }
+          footerSlot={
             <div
               style={{
                 padding: "6px 16px",
@@ -2167,67 +1930,8 @@ function EditorContent() {
                 </div>
               )}
             </div>
-          </div>
-        )}
-
-        {/* PANE BÊN PHẢI: KHUNG XEM TRƯỚC (PREVIEW) */}
-        {(viewMode === "split" || viewMode === "preview") && (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              background: "#ffffff",
-              height: "100%",
-            }}
-          >
-            <div
-              style={{
-                padding: "6px 14px",
-                fontSize: 11,
-                fontWeight: 600,
-                color: "var(--color-text-secondary)",
-                background: "var(--color-muted)",
-                borderBottom: "1px solid var(--color-border)",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <span>XEM TRƯỚC TRỰC TIẾP (PREVIEW)</span>
-              <span style={{ color: "#087f5b", fontWeight: 500 }}>Live Render</span>
-            </div>
-
-            <div
-              style={{
-                flex: 1,
-                padding: "24px 32px",
-                overflowY: "auto",
-                maxHeight: "75vh",
-              }}
-            >
-              {content.trim() ? (
-                <MarkdownViewer content={content} />
-              ) : (
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    height: "100%",
-                    color: "var(--color-text-disabled)",
-                    textAlign: "center",
-                    padding: "40px 0",
-                  }}
-                >
-                  <FileText size={40} style={{ marginBottom: 12, opacity: 0.4 }} />
-                  <p style={{ fontSize: 14, fontWeight: 500 }}>Chưa có nội dung để hiển thị</p>
-                  <p style={{ fontSize: 12 }}>Hãy nhập văn bản Markdown ở khung bên trái để xem kết quả trực tiếp.</p>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+          }
+        />
       </div>
         </div>
 

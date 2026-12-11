@@ -136,27 +136,108 @@ public class ChatQueueService {
                             safeSource
                     );
                 }
+                boolean promptTooLong = q.length() > 5000;
+                String violationReason = detectViolationReason(null, q, a);
+                boolean hasViolation = violationReason != null;
+
                 jdbcTemplate.update(
-                        "INSERT INTO chat_messages (conversation_id, user_id, role, content, status, client_ip) VALUES (?, ?, 'USER', ?, 'COMPLETED', ?)",
+                        "INSERT INTO chat_messages (conversation_id, user_id, role, content, status, client_ip, is_violation, violation_reason) VALUES (?, ?, 'USER', ?, 'COMPLETED', ?, ?, ?)",
                         convId,
                         userId,
                         q,
-                        safeIp
+                        safeIp,
+                        promptTooLong,
+                        promptTooLong ? "Câu hỏi vượt quá 1.500 token" : null
                 );
                 if (!a.isEmpty()) {
                     jdbcTemplate.update(
-                            "INSERT INTO chat_messages (conversation_id, user_id, role, content, provider, model, status, client_ip) VALUES (?, ?, 'ASSISTANT', ?, ?, ?, 'COMPLETED', ?)",
+                            "INSERT INTO chat_messages (conversation_id, user_id, role, content, provider, model, status, client_ip, is_violation, violation_reason) VALUES (?, ?, 'ASSISTANT', ?, ?, ?, 'COMPLETED', ?, ?, ?)",
                             convId,
                             userId,
                             a,
                             provider,
                             model,
-                            safeIp
+                            safeIp,
+                            hasViolation,
+                            violationReason
                     );
+                }
+                if (hasViolation) {
+                    notifyAdminsOfViolation(userId, workspaceId, convId, violationReason, q);
                 }
             });
         } catch (Exception ex) {
             log.debug("[ChatQueueService] Không thể ghi log direct chat: {}", ex.getMessage());
+        }
+    }
+
+    private String detectViolationReason(String queryMode, String userText, String assistantText) {
+        if ("ROLE_RESTRICTED".equalsIgnoreCase(queryMode)) {
+            return "Hỏi dữ liệu vượt quá quyền vai trò";
+        }
+        if (userText != null && userText.length() > 5000) {
+            return "Câu hỏi vượt quá 1.500 token";
+        }
+        String lower = assistantText != null ? assistantText.toLowerCase(Locale.ROOT) : "";
+        if (lower.contains("không có quyền")
+                || lower.contains("không được phép")
+                || lower.contains("ngoài phạm vi")
+                || lower.contains("vai trò hiện tại")) {
+            return "Hỏi dữ liệu vượt quá quyền vai trò";
+        }
+        if (lower.contains("chỉ trả lời những gì liên quan")
+                || lower.contains("chỉ hỗ trợ")
+                || lower.contains("chỉ trả lời các câu hỏi")) {
+            return "Hỏi ngoài phạm vi hệ thống";
+        }
+        return null;
+    }
+
+    private void notifyAdminsOfViolation(Long offenderUserId,
+                                         Long workspaceId,
+                                         Long conversationId,
+                                         String reason,
+                                         String questionPreview) {
+        if (notificationService == null || offenderUserId == null || reason == null) return;
+        try {
+            List<Map<String, Object>> offenderRows = jdbcTemplate.queryForList(
+                    "SELECT u.full_name, u.email, COALESCE(r.role_name, 'USER') AS role_name FROM users u LEFT JOIN roles r ON r.role_id = u.role_id WHERE u.user_id = ?",
+                    offenderUserId
+            );
+            String actorLabel = "User #" + offenderUserId;
+            if (!offenderRows.isEmpty()) {
+                Map<String, Object> u = offenderRows.get(0);
+                String name = u.get("full_name") != null ? String.valueOf(u.get("full_name")) : String.valueOf(u.get("email"));
+                String role = String.valueOf(u.get("role_name"));
+                actorLabel = name + " (" + role + ")";
+            }
+
+            List<Long> adminIds = jdbcTemplate.query(
+                    """
+                        SELECT DISTINCT u.user_id
+                        FROM users u
+                        JOIN roles r ON r.role_id = u.role_id
+                        WHERE UPPER(r.role_name) = 'ADMIN'
+                          AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
+                    """,
+                    (rs, rowNum) -> rs.getLong("user_id")
+            );
+            String preview = summarizeText(questionPreview, 90);
+            String msg = actorLabel + " — " + reason + (preview.isEmpty() ? "" : (": \"" + preview + "\""));
+            for (Long adminId : adminIds) {
+                if (Objects.equals(adminId, offenderUserId)) continue;
+                notificationService.createNotification(
+                        adminId,
+                        workspaceId,
+                        "AI_VIOLATION_ALERT",
+                        "Phát hiện vi phạm sử dụng AI",
+                        msg,
+                        "CHAT_CONVERSATION",
+                        conversationId
+                );
+            }
+        } catch (Exception ex) {
+            log.debug("[ChatQueueService] Không thể gửi thông báo vi phạm AI cho admin: {}", ex.getMessage());
         }
     }
 
@@ -575,12 +656,21 @@ public class ChatQueueService {
 
     public ChatCompletionOutcome completeTask(QueuedChatTask task, ChatProcessResult result) {
         return transactionTemplate.execute(status -> {
+            List<String> latestUserMsgs = jdbcTemplate.query(
+                    "SELECT content FROM chat_messages WHERE conversation_id = ? AND role = 'USER' ORDER BY message_id DESC LIMIT 1",
+                    (rs, rowNum) -> rs.getString("content"),
+                    task.conversationId()
+            );
+            String latestQuestion = latestUserMsgs.isEmpty() ? "" : latestUserMsgs.get(0);
+            String violationReason = detectViolationReason(result.queryMode(), latestQuestion, result.reply());
+            boolean hasViolation = violationReason != null;
+
             List<ChatMessageDto> inserted = jdbcTemplate.query(
                     """
                         INSERT INTO chat_messages (
-                            conversation_id, user_id, role, content, query_mode, generated_sql, provider, model, status
+                            conversation_id, user_id, role, content, query_mode, generated_sql, provider, model, status, is_violation, violation_reason
                         )
-                        VALUES (?, ?, 'ASSISTANT', ?, ?, ?, ?, ?, 'COMPLETED')
+                        VALUES (?, ?, 'ASSISTANT', ?, ?, ?, ?, ?, 'COMPLETED', ?, ?)
                         RETURNING message_id, conversation_id, role, content, query_mode, generated_sql,
                                   provider, model, status, error_message, created_at
                     """,
@@ -591,9 +681,15 @@ public class ChatQueueService {
                     result.queryMode(),
                     result.generatedSql(),
                     result.provider(),
-                    result.model()
+                    result.model(),
+                    hasViolation,
+                    violationReason
             );
             ChatMessageDto assistantMsg = inserted.get(0);
+
+            if (hasViolation) {
+                notifyAdminsOfViolation(task.userId(), task.workspaceId(), task.conversationId(), violationReason, latestQuestion);
+            }
 
             jdbcTemplate.update(
                     "UPDATE chat_conversations SET updated_at = CURRENT_TIMESTAMP WHERE conversation_id = ?",
