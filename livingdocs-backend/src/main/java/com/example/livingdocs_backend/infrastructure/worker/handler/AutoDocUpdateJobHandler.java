@@ -208,8 +208,15 @@ public class AutoDocUpdateJobHandler implements JobHandler {
             }
         }
 
-        // 3.3. Tra cứu theo targetPath hoặc tiêu đề tài liệu trong repository
-        List<DocumentEntity> existingDocs = documentRepository.findByRepoId(payload.getRepositoryId());
+        // 3.3. Tra cứu theo targetPath hoặc tiêu đề tài liệu trong repository (bỏ qua tài liệu đã đóng băng)
+        List<DocumentEntity> existingDocs = documentRepository.findByRepoId(payload.getRepositoryId()).stream()
+                .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                .toList();
+        java.util.Set<Long> activeDocIds = existingDocs.stream()
+                .map(DocumentEntity::getDocId)
+                .collect(java.util.stream.Collectors.toSet());
+        docToChanges.keySet().removeIf(id -> !activeDocIds.contains(id));
+
         if (!existingDocs.isEmpty()) {
             for (DocumentEntity d : existingDocs) {
                 for (String filePath : targetFiles) {
@@ -222,26 +229,17 @@ public class AutoDocUpdateJobHandler implements JobHandler {
             }
         }
 
-        // Fallback: Nếu chưa tìm thấy tài liệu cụ thể, cập nhật tài liệu đầu tiên trong repo
+        // Fallback: Nếu chưa tìm thấy tài liệu cụ thể, cập nhật tài liệu gốc đang hoạt động của repo
         if (docToChanges.isEmpty() && !existingDocs.isEmpty()) {
             DocumentEntity primaryDoc = existingDocs.get(0);
             docToChanges.put(primaryDoc.getDocId(), Collections.emptyList());
         }
 
+        // Không tự động sinh tài liệu mới nếu repo chưa được người dùng tạo hoặc liên kết tài liệu gốc
         if (docToChanges.isEmpty()) {
-            // Tạo tài liệu kỹ thuật khởi tạo cho repository nếu chưa có bất kỳ tài liệu nào
-            String sampleName = extractBaseName(targetFiles.get(0));
-            DocumentEntity autoDoc = DocumentEntity.builder()
-                    .repoId(payload.getRepositoryId())
-                    .title("Tài liệu kỹ thuật " + sampleName)
-                    .targetPath("docs/" + sampleName + ".md")
-                    .status(DocumentStatus.UNDER_REVIEW_STAFF)
-                    .currentVersion(1)
-                    .createdAt(Instant.now())
-                    .updatedAt(Instant.now())
-                    .build();
-            autoDoc = documentRepository.save(autoDoc);
-            docToChanges.put(autoDoc.getDocId(), Collections.emptyList());
+            log.info("[JobHandler - AUTO_DOC_UPDATE] Repo [{}] chưa có tài liệu gốc (thủ công / Google Docs / Confluence), bỏ qua tự động tạo tài liệu mới.",
+                    repo.getRepoFullName());
+            return;
         }
 
         // 4. Với từng tài liệu bị ảnh hưởng: xây dựng Git Diff thực tế và gọi AI Engine viết lại

@@ -153,6 +153,9 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
         }
         DocumentEntity document = documentRepository.findById(docId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài liệu ID " + docId));
+        if (Boolean.TRUE.equals(document.getIsFrozen())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết.");
+        }
 
         // 1. Lấy phiên bản gần nhất của tài liệu
         Optional<DocumentVersionEntity> latestVerOpt = documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(docId);
@@ -273,6 +276,9 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
 
         DocumentEntity document = documentRepository.findById(docId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài liệu ID " + docId));
+        if (Boolean.TRUE.equals(document.getIsFrozen())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết.");
+        }
 
         Optional<DocumentVersionEntity> latestVerOpt = documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(docId);
         String currentContent = latestVerOpt.map(DocumentVersionEntity::getContent).orElse("");
@@ -401,6 +407,9 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
         Long docId = alert.getDocumentId();
         DocumentEntity document = documentRepository.findById(docId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài liệu ID " + docId));
+        if (Boolean.TRUE.equals(document.getIsFrozen())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết.");
+        }
 
         // 1. Phê duyệt bản nháp: Chuyển tài liệu sang APPROVED
         document.setStatus(DocumentStatus.APPROVED);
