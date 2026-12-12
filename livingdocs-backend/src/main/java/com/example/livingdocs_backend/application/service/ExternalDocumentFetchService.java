@@ -682,7 +682,9 @@ public class ExternalDocumentFetchService {
         String cleaned = html
                 .replaceAll("(?is)<head[^>]*>.*?</head>", "")
                 .replaceAll("(?is)<script[^>]*>.*?</script>", "")
-                .replaceAll("(?is)<style[^>]*>.*?</style>", "");
+                .replaceAll("(?is)<style[^>]*>.*?</style>", "")
+                .replaceAll("(?is)<ac:structured-macro[^>]+ac:name=[\"']anchor[\"'][^>]*>.*?</ac:structured-macro>", "")
+                .replaceAll("_Toc\\d+", "");
 
         cleaned = convertHtmlTablesToMarkdown(cleaned);
 
