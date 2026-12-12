@@ -701,7 +701,9 @@ public class ReviewServiceImpl implements ReviewServicePort {
         ReviewQueueItemResponse.AuthorInfo authorInfo = resolveAuthor(firstVersion);
         DocumentVersionResponse latestVersionDto = latestVersion != null ? toVersionResponse(latestVersion) : null;
         String latestContent = latestVersion != null ? latestVersion.getContent() : "";
-        TemplateValidationResult structure = templateStructureCheck == null
+        boolean isExternalDoc = "GOOGLE_DOCS".equalsIgnoreCase(doc.getSourceType())
+                || "CONFLUENCE".equalsIgnoreCase(doc.getSourceType());
+        TemplateValidationResult structure = (templateStructureCheck == null || isExternalDoc)
                 ? TemplateValidationResult.passed(doc.getTemplateId())
                 : templateStructureCheck.check(doc.getTemplateId(), latestContent);
         String docType = resolveDocType(doc);
