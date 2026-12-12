@@ -332,15 +332,18 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
             log.info("[Webhook - Push] Đã kích hoạt Job [{}] cho commit {} (repo: {})",
                     JOB_TYPE_AUTO_DOC_UPDATE, headCommitSha, repo.getRepoFullName());
 
-            // Ghi nhận cảnh báo sai lệch (Drift Alert PENDING) + bắn Telegram/Discord riêng lẻ cho từng commit mới
+            // Chỉ ghi nhận cảnh báo sai lệch khi repo đã có tài liệu gốc đang hoạt động (chưa bị đóng băng)
             if (alertRepository != null) {
                 Long linkedDocId = null;
                 if (documentRepository != null) {
-                    var docs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repo.getRepositoryId());
-                    if (docs != null && !docs.isEmpty()) {
-                        linkedDocId = docs.get(0).getDocId();
+                    var activeDocs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repo.getRepositoryId()).stream()
+                            .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                            .toList();
+                    if (!activeDocs.isEmpty()) {
+                        linkedDocId = activeDocs.get(0).getDocId();
                     }
                 }
+                if (linkedDocId != null) {
                 var existingAlerts = alertRepository.findByRepositoryId(repo.getRepositoryId());
                 java.util.Set<String> existingPendingCommits = new java.util.HashSet<>();
                 if (existingAlerts != null) {
@@ -403,6 +406,9 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
                                 "details", driftAlert.getDetails() != null ? driftAlert.getDetails() : ""
                         ));
                     }
+                }
+                } else {
+                    log.info("[Webhook - Push] Repo {} chưa có tài liệu gốc đang hoạt động, bỏ qua tạo cảnh báo sai lệch.", repo.getRepoFullName());
                 }
             }
         } catch (Exception e) {
@@ -543,44 +549,50 @@ public class GitHubWebhookServiceImpl implements GitHubWebhookServicePort {
                     if (!duplicate) {
                         Long linkedDocId = null;
                         if (documentRepository != null) {
-                            var docs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repo.getRepositoryId());
-                            if (docs != null && !docs.isEmpty()) {
-                                linkedDocId = docs.get(0).getDocId();
+                            var activeDocs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repo.getRepositoryId()).stream()
+                                    .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                                    .toList();
+                            if (!activeDocs.isEmpty()) {
+                                linkedDocId = activeDocs.get(0).getDocId();
                             }
                         }
-                        com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity prAlert =
-                                com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity.builder()
-                                        .repositoryId(repo.getRepositoryId())
-                                        .documentId(linkedDocId)
-                                        .sourcePrId((long) prNumber)
-                                        .sourceCommit(headCommitHash)
-                                        .classification("SEMANTIC")
-                                        .severity("HIGH")
-                                        .status("PENDING")
-                                        .details(String.format("Pull Request #%d (%s) từ %s: %s",
-                                                prNumber, action, commitAuthor != null ? commitAuthor : "Developer", title))
-                                        .createdAt(Instant.now())
-                                        .build();
-                        alertRepository.save(prAlert);
-                        log.info("[Webhook - PR] Đã ghi nhận cảnh báo sai lệch (Drift Alert PENDING) cho PR #{}", prNumber);
-                        if (webhookDispatcher != null) {
-                            webhookDispatcher.dispatchDriftAlert(
-                                    repo.getRepositoryId(),
-                                    linkedDocId,
-                                    prAlert.getSeverity(),
-                                    prAlert.getDetails(),
-                                    repo.getRepoFullName() + " PR #" + prNumber
-                            );
-                        }
-                        if (sseNotificationService != null) {
-                            sseNotificationService.broadcastDriftAlert(repo.getWorkspaceId(), java.util.Map.of(
-                                    "type", "DRIFT_ALERT_CREATED",
-                                    "source", "PULL_REQUEST",
-                                    "workspaceId", repo.getWorkspaceId() != null ? repo.getWorkspaceId() : 1L,
-                                    "repositoryId", repo.getRepositoryId(),
-                                    "sourcePrId", prNumber,
-                                    "details", prAlert.getDetails() != null ? prAlert.getDetails() : ""
-                            ));
+                        if (linkedDocId != null) {
+                            com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity prAlert =
+                                    com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity.builder()
+                                            .repositoryId(repo.getRepositoryId())
+                                            .documentId(linkedDocId)
+                                            .sourcePrId((long) prNumber)
+                                            .sourceCommit(headCommitHash)
+                                            .classification("SEMANTIC")
+                                            .severity("HIGH")
+                                            .status("PENDING")
+                                            .details(String.format("Pull Request #%d (%s) từ %s: %s",
+                                                    prNumber, action, commitAuthor != null ? commitAuthor : "Developer", title))
+                                            .createdAt(Instant.now())
+                                            .build();
+                            alertRepository.save(prAlert);
+                            log.info("[Webhook - PR] Đã ghi nhận cảnh báo sai lệch (Drift Alert PENDING) cho PR #{}", prNumber);
+                            if (webhookDispatcher != null) {
+                                webhookDispatcher.dispatchDriftAlert(
+                                        repo.getRepositoryId(),
+                                        linkedDocId,
+                                        prAlert.getSeverity(),
+                                        prAlert.getDetails(),
+                                        repo.getRepoFullName() + " PR #" + prNumber
+                                );
+                            }
+                            if (sseNotificationService != null) {
+                                sseNotificationService.broadcastDriftAlert(repo.getWorkspaceId(), java.util.Map.of(
+                                        "type", "DRIFT_ALERT_CREATED",
+                                        "source", "PULL_REQUEST",
+                                        "workspaceId", repo.getWorkspaceId() != null ? repo.getWorkspaceId() : 1L,
+                                        "repositoryId", repo.getRepositoryId(),
+                                        "sourcePrId", prNumber,
+                                        "details", prAlert.getDetails() != null ? prAlert.getDetails() : ""
+                                ));
+                            }
+                        } else {
+                            log.info("[Webhook - PR] Repo {} chưa có tài liệu gốc đang hoạt động, bỏ qua tạo cảnh báo sai lệch.", repo.getRepoFullName());
                         }
                     }
                 }

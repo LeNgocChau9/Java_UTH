@@ -655,7 +655,24 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
         """);
         execQuietly("UPDATE jobs SET workspace_id = 1 WHERE workspace_id IS NULL");
 
-        // 7. Enable Row-Level Security on all public tables (PostgreSQL/Supabase PostgREST protection)
+        // 7. Clean up orphan drift alerts (repos with no active non-frozen document) & unescape legacy HTML entities
+        execQuietly("""
+            DELETE FROM document_change_alerts
+            WHERE document_id IS NULL
+               OR document_id NOT IN (
+                   SELECT doc_id FROM documents WHERE COALESCE(is_frozen, FALSE) = FALSE
+               )
+        """);
+        execQuietly("""
+            DELETE FROM drift_alerts
+            WHERE document_id IS NULL
+               OR document_id NOT IN (
+                   SELECT doc_id FROM documents WHERE COALESCE(is_frozen, FALSE) = FALSE
+               )
+        """);
+        cleanupLegacyHtmlEntities();
+
+        // 8. Enable Row-Level Security on all public tables (PostgreSQL/Supabase PostgREST protection)
         execQuietly("""
             DO $$
             DECLARE
@@ -670,6 +687,47 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
                 END LOOP;
             END $$;
         """);
+    }
+
+    private void cleanupLegacyHtmlEntities() {
+        try {
+            var chunks = jdbcTemplate.queryForList(
+                    "SELECT chunk_id, content FROM knowledge_chunks WHERE content LIKE '%&#%' OR content ~ '&[A-Za-z]{2,10};'");
+            for (var row : chunks) {
+                Long chunkId = ((Number) row.get("chunk_id")).longValue();
+                String raw = row.get("content") != null ? String.valueOf(row.get("content")) : "";
+                String clean = org.springframework.web.util.HtmlUtils.htmlUnescape(raw).replace('\u00A0', ' ');
+                if (!clean.equals(raw)) {
+                    jdbcTemplate.update("UPDATE knowledge_chunks SET content = ? WHERE chunk_id = ?", clean, chunkId);
+                }
+            }
+
+            var dirtyDocIds = jdbcTemplate.queryForList(
+                    "SELECT DISTINCT doc_id FROM document_versions WHERE content LIKE '%&#%' OR content ~ '&[A-Za-z]{2,10};'",
+                    Long.class);
+            for (Long docId : dirtyDocIds) {
+                var versions = jdbcTemplate.queryForList(
+                        "SELECT version_id, version_num, content, actor_role, trigger_type FROM document_versions WHERE doc_id = ? ORDER BY version_num ASC",
+                        docId);
+                String prevHash = com.example.livingdocs_backend.domain.util.HashUtils.GENESIS_HASH;
+                for (var v : versions) {
+                    Long versionId = ((Number) v.get("version_id")).longValue();
+                    int verNum = ((Number) v.get("version_num")).intValue();
+                    String raw = v.get("content") != null ? String.valueOf(v.get("content")) : "";
+                    String clean = org.springframework.web.util.HtmlUtils.htmlUnescape(raw).replace('\u00A0', ' ');
+                    String role = v.get("actor_role") != null ? String.valueOf(v.get("actor_role")) : "DEV";
+                    String trigger = v.get("trigger_type") != null ? String.valueOf(v.get("trigger_type")) : "MANUAL";
+                    String newHash = com.example.livingdocs_backend.domain.util.HashUtils.calculateVersionHash(
+                            prevHash, verNum, clean, role, trigger);
+                    jdbcTemplate.update(
+                            "UPDATE document_versions SET content = ?, prev_hash = ?, hash = ? WHERE version_id = ?",
+                            clean, prevHash, newHash, versionId);
+                    prevHash = newHash;
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("[DatabaseSchemaBootstrap] Bỏ qua cleanupLegacyHtmlEntities: {}", ex.getMessage());
+        }
     }
 
     private void execQuietly(String sql) {

@@ -541,6 +541,9 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
             int totalMissed,
             List<GitHubCommitDto> missedCommits) {
         Long linkedDocId = resolveLatestDocId(repo.getRepositoryId());
+        if (linkedDocId == null) {
+            return;
+        }
         Set<String> existingPendingCommits = new HashSet<>();
         if (alertRepository != null) {
             for (var a : alertRepository.findByRepositoryId(repo.getRepositoryId())) {
@@ -625,6 +628,9 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
 
     private void notifyCaughtUpPullRequests(RepositoryEntity repo, List<GitHubPullRequestDto> newPrs) {
         Long linkedDocId = resolveLatestDocId(repo.getRepositoryId());
+        if (linkedDocId == null) {
+            return;
+        }
         var existingAlerts = alertRepository != null ? alertRepository.findByRepositoryId(repo.getRepositoryId()) : Collections.<com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentChangeAlertEntity>emptyList();
 
         for (GitHubPullRequestDto pr : newPrs) {
@@ -696,8 +702,11 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
         if (documentRepository == null) {
             return null;
         }
-        var docs = documentRepository.findByRepoIdOrderByUpdatedAtDesc(repositoryId);
-        return (docs != null && !docs.isEmpty()) ? docs.get(0).getDocId() : null;
+        return documentRepository.findByRepoIdOrderByUpdatedAtDesc(repositoryId).stream()
+                .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                .findFirst()
+                .map(com.example.livingdocs_backend.infrastructure.persistence.entity.DocumentEntity::getDocId)
+                .orElse(null);
     }
 
     private String shortSha(String sha) {

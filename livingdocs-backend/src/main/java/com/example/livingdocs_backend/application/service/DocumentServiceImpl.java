@@ -2630,12 +2630,9 @@ public class DocumentServiceImpl implements DocumentServicePort {
                     .replaceAll("(?i)<br\\s*/?>", "\n")
                     .replaceAll("(?i)</(?:p|div|h[1-6]|li|tr|blockquote)>", "\n\n")
                     .replaceAll("(?i)</t[dh]>", " | ")
-                    .replaceAll("<[^>]+>", " ")
-                    .replace("&nbsp;", " ")
-                    .replace("&amp;", "&")
-                    .replace("&lt;", "<")
-                    .replace("&gt;", ">");
+                    .replaceAll("<[^>]+>", " ");
         }
+        text = org.springframework.web.util.HtmlUtils.htmlUnescape(text).replace('\u00A0', ' ');
         return text.replaceAll("\n{3,}", "\n\n").trim();
     }
 

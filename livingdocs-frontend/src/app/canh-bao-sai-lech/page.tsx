@@ -1119,11 +1119,12 @@ function CanhBaoSaiLechContent() {
       <div
         style={{
           maxWidth: 1400,
+          width: "100%",
+          minWidth: 0,
           margin: "0 auto",
-          height: "calc(100vh - 116px)",
+          minHeight: "calc(100vh - 116px)",
           display: "flex",
           flexDirection: "column",
-          overflow: "hidden",
         }}
       >
         {/* Header trang chuẩn màu sáng Emerald Green */}
@@ -1972,23 +1973,23 @@ function CanhBaoSaiLechContent() {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "380px 1fr",
+              gridTemplateColumns: "minmax(280px, 340px) minmax(0, 1fr)",
               gap: 18,
-              alignItems: "stretch",
+              alignItems: "start",
               flex: 1,
-              minHeight: 0,
-              overflow: "hidden",
+              minWidth: 0,
             }}
           >
             {/* CỘT TRÁI: DANH SÁCH CẢNH BÁO */}
             <div
               style={{
-                height: "100%",
+                maxHeight: "calc(100vh - 260px)",
                 overflowY: "auto",
                 display: "flex",
                 flexDirection: "column",
                 gap: 10,
                 paddingRight: 6,
+                minWidth: 0,
               }}
             >
               {filteredAlerts.length === 0 ? (
@@ -2103,6 +2104,8 @@ function CanhBaoSaiLechContent() {
                         color: isSelected ? "#07543f" : "#0f172a",
                         margin: "8px 0 4px",
                         lineHeight: 1.4,
+                        overflowWrap: "anywhere",
+                        wordBreak: "break-word",
                       }}
                     >
                       {alert.docTitle}
@@ -2142,8 +2145,7 @@ function CanhBaoSaiLechContent() {
           {/* CỘT PHẢI: MÀN HÌNH XEM CHI TIẾT & ĐỐI CHIẾU DIFF CODE - TÀI LIỆU */}
           <div
             style={{
-              height: "100%",
-              overflowY: "auto",
+              minWidth: 0,
               paddingRight: 6,
             }}
           >
@@ -2156,6 +2158,7 @@ function CanhBaoSaiLechContent() {
                   padding: "20px 24px",
                   borderRadius: 10,
                   boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
+                  minWidth: 0,
                 }}
               >
               {/* Tiêu đề & Thanh trạng thái chi tiết */}
@@ -2169,9 +2172,10 @@ function CanhBaoSaiLechContent() {
                   marginBottom: 18,
                   gap: 16,
                   flexWrap: "wrap",
+                  minWidth: 0,
                 }}
               >
-                <div>
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
                     <span
                       style={{
@@ -2197,11 +2201,13 @@ function CanhBaoSaiLechContent() {
                       fontWeight: 700,
                       color: "#0f172a",
                       margin: "4px 0 2px",
+                      overflowWrap: "anywhere",
+                      wordBreak: "break-word",
                     }}
                   >
                     {selectedAlert.docTitle}
                   </h2>
-                  <p style={{ fontSize: 12, color: "#64748b", margin: 0, fontFamily: "var(--font-mono)" }}>
+                  <p style={{ fontSize: 12, color: "#64748b", margin: 0, fontFamily: "var(--font-mono)", overflowWrap: "anywhere", wordBreak: "break-word" }}>
                     Đường dẫn: {selectedAlert.docPath}
                   </p>
                 </div>
@@ -2776,8 +2782,9 @@ function CanhBaoSaiLechContent() {
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr 1fr",
+                      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
                       position: "relative",
+                      minWidth: 0,
                       ...(fullscreenPane === "doc" ? { flex: 1, minHeight: 0 } : {}),
                     }}
                   >
@@ -2786,10 +2793,12 @@ function CanhBaoSaiLechContent() {
                       ref={leftDocDiffRef}
                       onScroll={() => handleDocScroll("left")}
                       style={{
-                        maxHeight: fullscreenPane === "doc" ? "100%" : 280,
+                        maxHeight: fullscreenPane === "doc" ? "100%" : 320,
                         height: fullscreenPane === "doc" ? "100%" : undefined,
+                        minHeight: 72,
+                        minWidth: 0,
                         overflowY: "auto",
-                        overflowX: "auto",
+                        overflowX: "hidden",
                         borderRight: "1px solid #e2e8f0",
                         background: "#ffffff",
                       }}
@@ -2804,8 +2813,7 @@ function CanhBaoSaiLechContent() {
                             style={{
                               display: "flex",
                               alignItems: "stretch",
-                              minHeight: 24,
-                              height: 24,
+                              minHeight: 28,
                               fontSize: 12,
                               fontFamily: "var(--font-mono, 'Consolas', monospace)",
                               background: isDel ? "#fef2f2" : isEmpty ? "#f8fafc" : "#ffffff",
@@ -2844,9 +2852,12 @@ function CanhBaoSaiLechContent() {
                             <div
                               style={{
                                 flex: 1,
-                                padding: "0 8px",
-                                whiteSpace: "pre",
-                                lineHeight: "24px",
+                                minWidth: 0,
+                                padding: "3px 8px",
+                                whiteSpace: "pre-wrap",
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
+                                lineHeight: "20px",
                               }}
                             >
                               {line.text}
@@ -2861,10 +2872,12 @@ function CanhBaoSaiLechContent() {
                       ref={rightDocDiffRef}
                       onScroll={() => handleDocScroll("right")}
                       style={{
-                        maxHeight: fullscreenPane === "doc" ? "100%" : 280,
+                        maxHeight: fullscreenPane === "doc" ? "100%" : 320,
                         height: fullscreenPane === "doc" ? "100%" : undefined,
+                        minHeight: 72,
+                        minWidth: 0,
                         overflowY: "auto",
-                        overflowX: "auto",
+                        overflowX: "hidden",
                         background: "#ffffff",
                       }}
                     >
@@ -2878,8 +2891,7 @@ function CanhBaoSaiLechContent() {
                             style={{
                               display: "flex",
                               alignItems: "stretch",
-                              minHeight: 24,
-                              height: 24,
+                              minHeight: 28,
                               fontSize: 12,
                               fontFamily: "var(--font-mono, 'Consolas', monospace)",
                               background: isIns ? "#f0fdf4" : isEmpty ? "#f8fafc" : "#ffffff",
@@ -2918,9 +2930,12 @@ function CanhBaoSaiLechContent() {
                             <div
                               style={{
                                 flex: 1,
-                                padding: "0 8px",
-                                whiteSpace: "pre",
-                                lineHeight: "24px",
+                                minWidth: 0,
+                                padding: "3px 8px",
+                                whiteSpace: "pre-wrap",
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
+                                lineHeight: "20px",
                               }}
                             >
                               {line.text}
@@ -3072,8 +3087,9 @@ function CanhBaoSaiLechContent() {
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr 1fr",
+                      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
                       position: "relative",
+                      minWidth: 0,
                       ...(fullscreenPane === "code" ? { flex: 1, minHeight: 0 } : {}),
                     }}
                   >
@@ -3084,6 +3100,7 @@ function CanhBaoSaiLechContent() {
                       style={{
                         maxHeight: fullscreenPane === "code" ? "100%" : 220,
                         height: fullscreenPane === "code" ? "100%" : undefined,
+                        minWidth: 0,
                         overflowY: "auto",
                         overflowX: "auto",
                         borderRight: "1px solid #e2e8f0",
@@ -3159,6 +3176,7 @@ function CanhBaoSaiLechContent() {
                       style={{
                         maxHeight: fullscreenPane === "code" ? "100%" : 220,
                         height: fullscreenPane === "code" ? "100%" : undefined,
+                        minWidth: 0,
                         overflowY: "auto",
                         overflowX: "auto",
                         background: "#ffffff",

@@ -774,14 +774,8 @@ public class ExternalDocumentFetchService {
 
     private String decodeHtmlEntities(String text) {
         if (text == null) return "";
-        return text
-                .replace("&nbsp;", " ")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&amp;", "&")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&#x27;", "'");
+        return org.springframework.web.util.HtmlUtils.htmlUnescape(text)
+                .replace('\u00A0', ' ');
     }
 
     private HttpResponse<String> executeGet(String url, Map<String, String> headers) {
