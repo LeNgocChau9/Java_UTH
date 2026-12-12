@@ -45,7 +45,7 @@ export default function CoSoTriThucPage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedQuery, setDebouncedQuery] = useState<string>("");
 
-  // Tab: "search" (Tra cứu Tri thức Ngữ nghĩa), "chunks" (Các khối tri thức), hoặc "chat" (AI Q&A Hub)
+  // Tab: "search" (Tra cứu Tri thức Ngữ nghĩa), "chunks" (Các chunk), hoặc "chat" (AI Q&A Hub)
   const [activeTab, setActiveTab] = useState<"search" | "chunks" | "chat">("search");
 
   // State kết quả tìm kiếm
@@ -161,7 +161,7 @@ export default function CoSoTriThucPage() {
     fetchSearchResults();
   }, [selectedRepoId, selectedCollectionId, statusFilter, debouncedQuery]);
 
-  // 3b. Tải danh sách khối tri thức (RAG Chunks) thật từ bảng knowledge_chunks
+  // 3b. Tải danh sách chunk thật từ bảng knowledge_chunks
   const fetchKnowledgeChunks = async (opts?: { page?: number; size?: number; docId?: number | null }) => {
     setLoadingChunks(true);
     try {
@@ -202,7 +202,7 @@ export default function CoSoTriThucPage() {
   const handleReindex = async () => {
     const repoIdNum = selectedRepoId !== "all" ? Number(selectedRepoId) : (repositories[0]?.repositoryId || null);
     if (!repoIdNum) {
-      setReindexMessage({ text: "Vui lòng chọn một kho lưu trữ cụ thể để tái lập chỉ mục.", type: "error" });
+      setReindexMessage({ text: "Vui lòng chọn một kho lưu trữ cụ thể để cắt lại chunk.", type: "error" });
       return;
     }
 
@@ -211,7 +211,7 @@ export default function CoSoTriThucPage() {
       setReindexMessage(null);
       const res = await repoService.reindexRepository(repoIdNum);
       setReindexMessage({
-        text: `Đã tái lập chỉ mục thành công ${res.indexedCount || 0} khối tri thức (knowledge chunks) cho kho lưu trữ #${repoIdNum}!`,
+        text: `Đã cắt lại thành công ${res.indexedCount || 0} chunk cho kho lưu trữ #${repoIdNum}!`,
         type: "success",
       });
       // Làm mới danh sách kết quả tìm kiếm
@@ -223,7 +223,7 @@ export default function CoSoTriThucPage() {
       await fetchKnowledgeChunks({ page: 0 });
     } catch (err: any) {
       setReindexMessage({
-        text: `Tái lập chỉ mục thất bại: ${err?.response?.data?.message || err.message || "Lỗi kết nối"}`,
+        text: `Cắt lại chunk thất bại: ${err?.response?.data?.message || err.message || "Lỗi kết nối"}`,
         type: "error",
       });
     } finally {
@@ -269,7 +269,7 @@ export default function CoSoTriThucPage() {
       const errMsg: ChatMessage = {
         id: "qa-err-" + Date.now(),
         role: "assistant",
-        content: "Không thể kết nối dịch vụ AI. Bạn vui lòng thử lại hoặc bấm Tái lập chỉ mục vector để nạp lại dữ liệu nhé!",
+        content: "Không thể kết nối dịch vụ AI. Bạn vui lòng thử lại hoặc bấm Cắt lại chunk để nạp lại dữ liệu nhé!",
         provider: "fallback",
         model: "Offline Fallback",
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
@@ -305,7 +305,7 @@ export default function CoSoTriThucPage() {
   };
 
   const handleDeleteChunk = async (chunkId: number) => {
-    if (typeof window !== "undefined" && !window.confirm("Bạn có chắc muốn xóa khối tri thức này?")) {
+    if (typeof window !== "undefined" && !window.confirm("Bạn có chắc muốn xóa chunk này?")) {
       return;
     }
     try {
@@ -313,7 +313,7 @@ export default function CoSoTriThucPage() {
       await fetchKnowledgeChunks();
     } catch (err: any) {
       setReindexMessage({
-        text: `Xóa khối tri thức thất bại: ${err?.response?.data?.message || err?.message || "Lỗi kết nối"}`,
+        text: `Xóa chunk thất bại: ${err?.response?.data?.message || err?.message || "Lỗi kết nối"}`,
         type: "error",
       });
     }
@@ -326,7 +326,7 @@ export default function CoSoTriThucPage() {
       return;
     }
     if (!newChunkContent.trim()) {
-      setAddChunkError("Vui lòng nhập nội dung khối tri thức.");
+      setAddChunkError("Vui lòng nhập nội dung chunk.");
       return;
     }
     setSavingChunk(true);
@@ -351,7 +351,7 @@ export default function CoSoTriThucPage() {
         await fetchKnowledgeChunks({ page: 0 });
       }
     } catch (err: any) {
-      setAddChunkError(err?.response?.data?.message || err?.message || "Không thể lưu khối tri thức.");
+      setAddChunkError(err?.response?.data?.message || err?.message || "Không thể lưu chunk.");
     } finally {
       setSavingChunk(false);
     }
@@ -485,10 +485,10 @@ export default function CoSoTriThucPage() {
                 background: "linear-gradient(135deg, #059669 0%, #047857 100%)",
                 boxShadow: "0 2px 6px rgba(5, 150, 105, 0.2)",
               }}
-              title="Quét lại toàn bộ tài liệu và cập nhật chỉ mục tìm kiếm"
+              title="Quét lại toàn bộ tài liệu đang hoạt động và mã nguồn của kho để cắt thành các chunk mới"
             >
               <RefreshCw size={15} className={reindexing ? "animate-spin" : ""} />
-              <span>{reindexing ? "Đang tái lập chỉ mục..." : "Tái lập chỉ mục"}</span>
+              <span>{reindexing ? "Đang cắt lại chunk..." : "Cắt lại chunk"}</span>
             </button>
           </div>
         </div>
@@ -529,8 +529,8 @@ export default function CoSoTriThucPage() {
               <Layers size={18} />
             </div>
             <div>
-              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>KHỐI TRI THỨC</div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{chunksTotal} khối</div>
+              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>SỐ CHUNK</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{chunksTotal} chunk</div>
             </div>
           </div>
         </div>
@@ -589,7 +589,7 @@ export default function CoSoTriThucPage() {
             }}
           >
             <Layers size={15} />
-            <span>Các khối tri thức</span>
+            <span>Các chunk</span>
             <span
               style={{
                 fontSize: 11,
@@ -776,7 +776,7 @@ export default function CoSoTriThucPage() {
                   Không tìm thấy tài liệu phù hợp
                 </h3>
                 <p style={{ fontSize: 13, color: "#64748b", maxWidth: 450, margin: "0 auto 16px" }}>
-                  Không có khối tài liệu nào khớp với truy vấn &quot;{debouncedQuery || "hiện tại"}&quot;. Hãy thử tìm với từ khóa khác hoặc nhấn nút bên dưới để tái lập chỉ mục Vector.
+                  Không có đoạn tài liệu nào khớp với truy vấn &quot;{debouncedQuery || "hiện tại"}&quot;. Hãy thử tìm với từ khóa khác hoặc nhấn nút bên dưới để cắt lại chunk.
                 </p>
                 <button
                   type="button"
@@ -786,7 +786,7 @@ export default function CoSoTriThucPage() {
                   style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}
                 >
                   <RefreshCw size={14} className={reindexing ? "animate-spin" : ""} />
-                  <span>Tái lập chỉ mục lại kho lưu trữ</span>
+                  <span>Cắt lại chunk cho kho lưu trữ</span>
                 </button>
               </div>
             ) : (
@@ -933,7 +933,7 @@ export default function CoSoTriThucPage() {
                             fontStyle: "italic",
                           }}
                         >
-                          Khối tri thức đã được lập chỉ mục vector và sẵn sàng cho các truy vấn Semantic RAG.
+                          Chunk đã được lập chỉ mục vector và sẵn sàng cho các truy vấn tìm kiếm ngữ nghĩa.
                         </div>
                       )}
                     </div>
@@ -961,7 +961,7 @@ export default function CoSoTriThucPage() {
             >
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
-                  {chunksTotal} KHỐI
+                  {chunksTotal} CHUNK
                 </span>
                 <span style={{ fontSize: 12, color: "#64748b" }}>
                   ({chunksIndexedTotal} đã lập chỉ mục)
@@ -1010,7 +1010,7 @@ export default function CoSoTriThucPage() {
                 </select>
 
                 <select
-                  aria-label="Số khối mỗi trang"
+                  aria-label="Số chunk mỗi trang"
                   value={String(chunkPageSize)}
                   onChange={(e) => {
                     setChunkPageSize(Number(e.target.value));
@@ -1038,7 +1038,7 @@ export default function CoSoTriThucPage() {
                   }}
                 >
                   <Plus size={14} />
-                  <span>Thêm khối tri thức</span>
+                  <span>Thêm chunk</span>
                 </button>
               </div>
             </div>
@@ -1046,7 +1046,7 @@ export default function CoSoTriThucPage() {
             {loadingChunks ? (
               <div style={{ textAlign: "center", padding: "48px 0", color: "#64748b" }}>
                 <RefreshCw size={24} className="animate-spin" style={{ margin: "0 auto 12px", color: "#059669" }} />
-                <p style={{ fontSize: 13 }}>Đang tải danh sách các khối tri thức...</p>
+                <p style={{ fontSize: 13 }}>Đang tải danh sách các chunk...</p>
               </div>
             ) : chunks.length === 0 ? (
               <div
@@ -1060,10 +1060,10 @@ export default function CoSoTriThucPage() {
               >
                 <Layers size={36} style={{ color: "#94a3b8", margin: "0 auto 12px" }} />
                 <h3 style={{ fontSize: 16, fontWeight: 600, color: "#334155", margin: "0 0 6px 0" }}>
-                  Chưa có khối tri thức nào
+                  Chưa có chunk nào
                 </h3>
                 <p style={{ fontSize: 13, color: "#64748b", maxWidth: 460, margin: "0 auto 16px" }}>
-                  Nhấn &quot;Tái lập chỉ mục&quot; để cập nhật dữ liệu cho kho lưu trữ.
+                  Nhấn &quot;Cắt lại chunk&quot; để quét và cắt lại dữ liệu từ tài liệu và mã nguồn của kho.
                 </p>
               </div>
             ) : (
@@ -1164,7 +1164,7 @@ export default function CoSoTriThucPage() {
                             onClick={() => openEditChunkModal(chunk)}
                             className="ld-btn ld-btn-secondary"
                             style={{ fontSize: 11, padding: "3px 8px", display: "inline-flex", alignItems: "center", gap: 4 }}
-                            title="Chỉnh sửa khối tri thức"
+                            title="Chỉnh sửa chunk"
                           >
                             <Pencil size={12} />
                             <span>Sửa</span>
@@ -1175,7 +1175,7 @@ export default function CoSoTriThucPage() {
                             onClick={() => handleDeleteChunk(chunk.chunkId)}
                             className="ld-btn ld-btn-secondary"
                             style={{ fontSize: 11, padding: "3px 8px", display: "inline-flex", alignItems: "center", gap: 4, color: "#dc2626" }}
-                            title="Xóa khối tri thức"
+                            title="Xóa chunk"
                           >
                             <Trash2 size={12} />
                             <span>Xóa</span>
@@ -1318,7 +1318,7 @@ export default function CoSoTriThucPage() {
                           value={String(repo.repositoryId)}
                           style={{ color: "#0f172a", background: "#ffffff" }}
                         >
-                          {label} ({cnt} khối)
+                          {label} ({cnt} chunk)
                         </option>
                       );
                     })}
@@ -1529,7 +1529,7 @@ export default function CoSoTriThucPage() {
             >
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                 <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#0f172a" }}>
-                  {editingChunkId !== null ? "Chỉnh sửa khối tri thức" : "Thêm khối tri thức mới"}
+                  {editingChunkId !== null ? "Chỉnh sửa chunk" : "Thêm chunk mới"}
                 </h2>
                 <button
                   type="button"
@@ -1607,7 +1607,7 @@ export default function CoSoTriThucPage() {
 
                 <div>
                   <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                    Nội dung khối tri thức *
+                    Nội dung chunk *
                   </label>
                   <textarea
                     rows={5}
@@ -1652,7 +1652,7 @@ export default function CoSoTriThucPage() {
                       background: "linear-gradient(135deg, #059669 0%, #047857 100%)",
                     }}
                   >
-                    {savingChunk ? "Đang lưu..." : "Lưu khối tri thức"}
+                    {savingChunk ? "Đang lưu..." : "Lưu chunk"}
                   </button>
                 </div>
               </form>

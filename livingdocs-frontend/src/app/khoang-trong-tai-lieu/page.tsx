@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState, useMemo } from "react";
+import { Suspense, useEffect, useRef, useState, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
@@ -51,6 +51,9 @@ function KhoangTrongTaiLieuContent() {
   // State dữ liệu khoảng trống
   const [gapData, setGapData] = useState<DocGapSummaryDto | null>(null);
   const [loadingGaps, setLoadingGaps] = useState<boolean>(true);
+  const [scanningAst, setScanningAst] = useState<boolean>(false);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const autoScannedReposRef = useRef<Set<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
   // Feedback copy
@@ -85,6 +88,40 @@ function KhoangTrongTaiLieuContent() {
   }, []);
 
   // 2. Tải danh sách Khoảng trống tài liệu khi thay đổi repo hoặc filter
+  const handleScanAst = async (explicitRepoId?: number) => {
+    const targetRepoId =
+      explicitRepoId ??
+      (selectedRepoId && selectedRepoId !== "ALL"
+        ? Number(selectedRepoId)
+        : repositories[0]?.repositoryId);
+    if (!targetRepoId || Number.isNaN(targetRepoId) || scanningAst) {
+      return;
+    }
+    setScanningAst(true);
+    setError(null);
+    setScanNotice("Đang quét mã nguồn AST từ GitHub và đối chiếu với tài liệu hiện có...");
+    try {
+      const cov = await codeEntityService.scanRepository(targetRepoId);
+      setScanNotice(
+        `Đã quét xong ${cov.totalEntities ?? 0} phần tử mã nguồn (${cov.documentedEntities ?? 0} đã có tài liệu).`
+      );
+      const refreshed = await codeEntityService.getDocumentationGaps({
+        repositoryId:
+          selectedRepoId && selectedRepoId !== "ALL" ? Number(selectedRepoId) : undefined,
+        packagePath: selectedPackage !== "ALL" ? selectedPackage : undefined,
+        entityType: selectedType !== "ALL" ? selectedType : undefined,
+        search: searchKeyword.trim() ? searchKeyword.trim() : undefined,
+      });
+      setGapData(refreshed);
+    } catch (err: unknown) {
+      console.error("Lỗi khi quét AST toàn kho:", err);
+      setError("Không thể quét AST kho lưu trữ lúc này. Vui lòng kiểm tra kết nối GitHub hoặc thử lại.");
+      setScanNotice(null);
+    } finally {
+      setScanningAst(false);
+    }
+  };
+
   const fetchGaps = async () => {
     setLoadingGaps(true);
     setError(null);
@@ -97,6 +134,17 @@ function KhoangTrongTaiLieuContent() {
         search: searchKeyword.trim() ? searchKeyword.trim() : undefined,
       });
       setGapData(res);
+      if (
+        repoId &&
+        res.totalEntities === 0 &&
+        !autoScannedReposRef.current.has(repoId) &&
+        !selectedPackage.startsWith("NONE") &&
+        selectedType === "ALL" &&
+        !searchKeyword.trim()
+      ) {
+        autoScannedReposRef.current.add(repoId);
+        void handleScanAst(repoId);
+      }
     } catch (err: unknown) {
       console.error("Lỗi khi tải khoảng trống tài liệu:", err);
       setError("Không thể tải danh sách khoảng trống tài liệu. Vui lòng kiểm tra lại kết nối máy chủ.");
@@ -193,15 +241,25 @@ function KhoangTrongTaiLieuContent() {
               </select>
             </label>
             <button
+              type="button"
+              onClick={() => handleScanAst()}
+              disabled={scanningAst || loadingGaps || repositories.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+              title="Quét toàn bộ mã nguồn của kho lưu trữ bằng AST và đối chiếu với tài liệu hiện có"
+            >
+              <Sparkles size={14} className={scanningAst ? "animate-spin" : ""} />
+              {scanningAst ? "Đang quét AST..." : "Quét AST ngay"}
+            </button>
+            <button
               onClick={fetchGaps}
-              disabled={loadingGaps}
+              disabled={loadingGaps || scanningAst}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw size={14} className={loadingGaps ? "animate-spin text-emerald-600" : ""} />
               Làm mới
             </button>
             <Link
-              href="/yeu-cau-sinh-tai-lieu"
+              href={`/yeu-cau-sinh-tai-lieu${selectedRepoId && selectedRepoId !== "ALL" ? `?repo=${selectedRepoId}` : ""}`}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 cursor-pointer"
             >
               Sinh Tài Liệu
@@ -289,8 +347,15 @@ function KhoangTrongTaiLieuContent() {
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-black text-emerald-700">
-                {loadingGaps ? "--" : `${gapData?.coveragePercentage ?? 0}%`}
+                {loadingGaps || scanningAst
+                  ? "--"
+                  : (gapData?.totalEntities ?? 0) === 0
+                  ? "0%"
+                  : `${gapData?.coveragePercentage ?? 0}%`}
               </span>
+              {!loadingGaps && !scanningAst && (gapData?.totalEntities ?? 0) === 0 && (
+                <span className="text-[11px] text-slate-400">Chưa quét AST</span>
+              )}
             </div>
             {/* Progress bar */}
             <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
@@ -429,7 +494,13 @@ function KhoangTrongTaiLieuContent() {
           </div>
         </div>
 
-        {/* Error notification */}
+        {/* Error or scan notice */}
+        {scanNotice && (
+          <div className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-800">
+            <Sparkles size={16} className={`text-indigo-600 shrink-0 ${scanningAst ? "animate-spin" : ""}`} />
+            <span>{scanNotice}</span>
+          </div>
+        )}
         {error && (
           <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
             <ShieldAlert size={16} className="text-rose-600 shrink-0" />
@@ -473,7 +544,16 @@ function KhoangTrongTaiLieuContent() {
                 <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
                   Kho lưu trữ này chưa bóc tách Class/Method qua Tree-sitter AST hoặc chưa có file mã nguồn được đồng bộ.
                 </p>
-                <div className="mt-4 flex items-center justify-center gap-2">
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleScanAst()}
+                    disabled={scanningAst || repositories.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Sparkles size={13} className={scanningAst ? "animate-spin" : ""} />
+                    {scanningAst ? "Đang quét AST..." : "Quét AST ngay"}
+                  </button>
                   <button
                     onClick={() => setSelectedRepoId("ALL")}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"

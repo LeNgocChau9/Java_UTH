@@ -220,6 +220,9 @@ public class DocumentServiceImpl implements DocumentServicePort {
                     "Khởi tạo tài liệu v1: \"" + savedDoc.getTitle() + "\"");
         }
 
+        // 6. Tự động cắt chunk tri thức RAG ngay khi khởi tạo tài liệu
+        indexDocumentChunks(savedDoc, request.getContent());
+
         return toDocumentResponse(savedDoc, savedVersion1);
     }
 
@@ -431,6 +434,9 @@ public class DocumentServiceImpl implements DocumentServicePort {
                     role.name(),
                     summary);
         }
+
+        // Tự động cắt lại chunk tri thức RAG mỗi khi nội dung tài liệu được cập nhật
+        indexDocumentChunks(updatedDoc, contentToSave);
 
         return toDocumentResponse(updatedDoc, savedVersion);
     }
@@ -2212,6 +2218,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         DocumentVersion savedVersion1 = documentVersionRepositoryPort.save(version1);
 
         autoLinkDocumentWithCode(savedDoc.getDocId(), repoId, markdownContent);
+        indexDocumentChunks(savedDoc, markdownContent);
 
         if (auditServicePort != null) {
             auditServicePort.recordDocumentAction(
@@ -2324,6 +2331,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         DocumentVersion savedVersion1 = documentVersionRepositoryPort.save(version1);
 
         autoLinkDocumentWithCode(savedDoc.getDocId(), request.getRepoId(), content);
+        indexDocumentChunks(savedDoc, content);
 
         if (auditServicePort != null) {
             auditServicePort.recordDocumentAction(
@@ -2444,17 +2452,17 @@ public class DocumentServiceImpl implements DocumentServicePort {
             return 0;
         }
         int totalIndexed = 0;
-        // 1. Lập chỉ mục các tài liệu PUBLISHED
-        List<Document> publishedDocs;
+        // 1. Lập chỉ mục toàn bộ tài liệu đang hoạt động (kể cả DRAFT, bỏ qua tài liệu đã đóng băng)
+        List<Document> activeDocs;
         try {
-            publishedDocs = documentRepositoryPort.findByRepoId(repoId).stream()
-                    .filter(d -> d.getStatus() == DocumentStatus.PUBLISHED)
+            activeDocs = documentRepositoryPort.findByRepoId(repoId).stream()
+                    .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
                     .toList();
         } catch (Exception ex) {
-            publishedDocs = Collections.emptyList();
+            activeDocs = Collections.emptyList();
         }
 
-        for (Document doc : publishedDocs) {
+        for (Document doc : activeDocs) {
             var latest = documentVersionRepositoryPort.findLatestByDocId(doc.getDocId()).orElse(null);
             if (latest != null && StringUtils.hasText(latest.getContent())) {
                 indexDocumentChunks(doc, latest.getContent());
@@ -2515,16 +2523,24 @@ public class DocumentServiceImpl implements DocumentServicePort {
         if (document == null || !StringUtils.hasText(markdownContent) || jdbcTemplate == null) {
             return;
         }
+        if (Boolean.TRUE.equals(document.getIsFrozen())) {
+            return;
+        }
         try {
             Long docId = document.getDocId();
             Long repoId = document.getRepoId();
             String targetPath = document.getTargetPath() != null ? document.getTargetPath() : "docs/document.md";
+            String normalizedContent = normalizeDocumentTextForChunking(markdownContent);
+            if (!StringUtils.hasText(normalizedContent)) {
+                return;
+            }
 
             // 1. Phân đoạn RAG qua AI Engine (/v1/rag/chunk)
             List<Map<String, Object>> chunks = new ArrayList<>();
+            boolean aiEngineResponded = false;
             try {
                 Map<String, Object> chunkReq = new HashMap<>();
-                chunkReq.put("content", markdownContent);
+                chunkReq.put("content", normalizedContent);
                 chunkReq.put("content_type", "MARKDOWN");
                 chunkReq.put("source_path", targetPath);
                 chunkReq.put("max_chunk_size", 1000);
@@ -2537,34 +2553,32 @@ public class DocumentServiceImpl implements DocumentServicePort {
                         .body(Map.class);
 
                 if (chunkResp != null && chunkResp.get("chunks") instanceof List<?> list) {
+                    aiEngineResponded = true;
                     for (Object item : list) {
                         if (item instanceof Map<?, ?> m) {
-                            Map<String, Object> c = new HashMap<>();
-                            c.put("title", m.get("title"));
-                            c.put("content", m.get("content"));
-                            c.put("source_path", targetPath);
-                            chunks.add(c);
+                            String itemContent = m.get("content") != null ? String.valueOf(m.get("content")) : "";
+                            if (!StringUtils.hasText(itemContent)) {
+                                continue;
+                            }
+                            if (itemContent.length() > 1200) {
+                                chunks.addAll(splitFallbackChunks(itemContent, targetPath, 1000));
+                            } else {
+                                Map<String, Object> c = new HashMap<>();
+                                c.put("title", m.get("title"));
+                                c.put("content", itemContent.trim());
+                                c.put("source_path", targetPath);
+                                chunks.add(c);
+                            }
                         }
                     }
                 }
             } catch (Exception ex) {
-                log.warn("[RAG-Chunk] AI Engine /v1/rag/chunk không phản hồi, dùng bộ phân đoạn Markdown dự phòng: {}", ex.getMessage());
+                log.warn("[RAG-Chunk] AI Engine /v1/rag/chunk không phản hồi, dùng bộ phân đoạn dự phòng: {}", ex.getMessage());
             }
 
-            // Fallback nếu AI Engine không trả về chunks
+            // Fallback thông minh theo đề mục (# hoặc 1. / 2.) và đoạn văn (~1000 ký tự) khi AI Engine ngủ/chưa tách
             if (chunks.isEmpty()) {
-                String[] sections = markdownContent.split("(?m)(?=^#{1,4}\\s+)");
-                for (String sec : sections) {
-                    String trimmed = sec.trim();
-                    if (!trimmed.isBlank()) {
-                        String title = trimmed.lines().findFirst().orElse(targetPath).replaceAll("^#+\\s*", "");
-                        Map<String, Object> c = new HashMap<>();
-                        c.put("title", title);
-                        c.put("content", trimmed);
-                        c.put("source_path", targetPath);
-                        chunks.add(c);
-                    }
-                }
+                chunks.addAll(splitFallbackChunks(normalizedContent, targetPath, 1000));
             }
 
             // 2. Xóa các chunks cũ của tài liệu này để tránh trùng lặp
@@ -2579,7 +2593,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 String text = (String) chunk.get("content");
                 if (!StringUtils.hasText(text)) continue;
 
-                String vectorStr = generateEmbeddingVector(text);
+                String vectorStr = generateEmbeddingVector(text, aiEngineResponded);
 
                 try {
                     if (vectorStr != null) {
@@ -2606,6 +2620,80 @@ public class DocumentServiceImpl implements DocumentServicePort {
         } catch (Exception e) {
             log.warn("[RAG-Index] Lỗi trong quá trình lập chỉ mục vector cho docId={}: {}", document.getDocId(), e.getMessage());
         }
+    }
+
+    private String normalizeDocumentTextForChunking(String raw) {
+        if (!StringUtils.hasText(raw)) return "";
+        String text = raw.replace("\r\n", "\n").replace('\r', '\n');
+        if (text.matches("(?s).*<(?:p|div|h[1-6]|li|br|tr|td)\\b[^>]*>.*")) {
+            text = text
+                    .replaceAll("(?i)<br\\s*/?>", "\n")
+                    .replaceAll("(?i)</(?:p|div|h[1-6]|li|tr|blockquote)>", "\n\n")
+                    .replaceAll("(?i)</t[dh]>", " | ")
+                    .replaceAll("<[^>]+>", " ")
+                    .replace("&nbsp;", " ")
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">");
+        }
+        return text.replaceAll("\n{3,}", "\n\n").trim();
+    }
+
+    private List<Map<String, Object>> splitFallbackChunks(String text, String targetPath, int maxLen) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        String[] sections = text.split("(?m)(?=^#{1,6}\\s+)|(?m)(?=^(?:\\d+(?:\\.\\d+)*\\.?\\s+\\S|CHƯƠNG\\s+\\d+|PHẦN\\s+\\d+))");
+        for (String sec : sections) {
+            String trimmed = sec.trim();
+            if (!StringUtils.hasText(trimmed)) continue;
+            if (trimmed.length() <= maxLen) {
+                addChunkItem(result, trimmed, targetPath);
+                continue;
+            }
+            String[] paragraphs = trimmed.split("\\n\\s*\\n+");
+            if (paragraphs.length == 1) {
+                paragraphs = trimmed.split("\\n");
+            }
+            StringBuilder current = new StringBuilder();
+            for (String para : paragraphs) {
+                String p = para.trim();
+                if (!StringUtils.hasText(p)) continue;
+                if (current.length() > 0 && current.length() + p.length() + 2 > maxLen) {
+                    addChunkItem(result, current.toString().trim(), targetPath);
+                    current.setLength(0);
+                }
+                if (p.length() > maxLen) {
+                    int idx = 0;
+                    while (idx < p.length()) {
+                        int end = Math.min(idx + maxLen, p.length());
+                        if (end < p.length()) {
+                            int space = p.lastIndexOf(' ', end);
+                            if (space > idx + maxLen / 2) {
+                                end = space;
+                            }
+                        }
+                        addChunkItem(result, p.substring(idx, end).trim(), targetPath);
+                        idx = end + (end < p.length() && p.charAt(end) == ' ' ? 1 : 0);
+                    }
+                } else {
+                    if (current.length() > 0) current.append("\n\n");
+                    current.append(p);
+                }
+            }
+            if (current.length() > 0) {
+                addChunkItem(result, current.toString().trim(), targetPath);
+            }
+        }
+        return result;
+    }
+
+    private void addChunkItem(List<Map<String, Object>> list, String content, String targetPath) {
+        if (!StringUtils.hasText(content)) return;
+        String title = content.lines().findFirst().orElse(targetPath).replaceAll("^#+\\s*", "");
+        Map<String, Object> c = new HashMap<>();
+        c.put("title", title);
+        c.put("content", content);
+        c.put("source_path", targetPath);
+        list.add(c);
     }
 
     private RestClient getEffectiveRestClient() {
@@ -2752,7 +2840,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
     public com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem createKnowledgeChunk(
             Long repoId, Long docId, String sourcePath, String content) {
         if (!StringUtils.hasText(content)) {
-            throw new IllegalArgumentException("Nội dung khối tri thức không được để trống.");
+            throw new IllegalArgumentException("Nội dung chunk không được để trống.");
         }
         String cleanContent = content.trim();
         Long effectiveRepoId = repoId;
@@ -2767,7 +2855,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
             }
         }
         if (effectiveRepoId == null) {
-            throw new IllegalArgumentException("Vui lòng chọn kho lưu trữ cho khối tri thức.");
+            throw new IllegalArgumentException("Vui lòng chọn kho lưu trữ cho chunk.");
         }
         if (tenantAccessService != null) {
             tenantAccessService.requireRepositoryAccess(effectiveRepoId);
@@ -2825,7 +2913,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
             throw new IllegalArgumentException("Thiếu chunkId.");
         }
         if (!StringUtils.hasText(content)) {
-            throw new IllegalArgumentException("Nội dung khối tri thức không được để trống.");
+            throw new IllegalArgumentException("Nội dung chunk không được để trống.");
         }
         if (jdbcTemplate == null) {
             throw new IllegalStateException("JdbcTemplate không khả dụng.");
@@ -2836,7 +2924,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                     "SELECT chunk_id, repository_id, document_id, source_path, commit_hash FROM knowledge_chunks WHERE chunk_id = ?",
                     chunkId);
         } catch (Exception ex) {
-            throw new IllegalArgumentException("Không tìm thấy khối tri thức #" + chunkId);
+            throw new IllegalArgumentException("Không tìm thấy chunk #" + chunkId);
         }
 
         Long repoId = ((Number) existing.get("repository_id")).longValue();
@@ -2887,7 +2975,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
             repoId = jdbcTemplate.queryForObject(
                     "SELECT repository_id FROM knowledge_chunks WHERE chunk_id = ?", Long.class, chunkId);
         } catch (Exception ex) {
-            throw new IllegalArgumentException("Không tìm thấy khối tri thức #" + chunkId);
+            throw new IllegalArgumentException("Không tìm thấy chunk #" + chunkId);
         }
         if (tenantAccessService != null && repoId != null) {
             tenantAccessService.requireRepositoryAccess(repoId);
@@ -2895,28 +2983,34 @@ public class DocumentServiceImpl implements DocumentServicePort {
         jdbcTemplate.update("DELETE FROM knowledge_chunks WHERE chunk_id = ?", chunkId);
     }
 
-    @SuppressWarnings("unchecked")
     private String generateEmbeddingVector(String text) {
+        return generateEmbeddingVector(text, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private String generateEmbeddingVector(String text, boolean tryAiEngine) {
         if (!StringUtils.hasText(text)) {
             return null;
         }
-        try {
-            Map<String, Object> embReq = new HashMap<>();
-            embReq.put("text", text);
-            if (aiRuntimeConfigService != null) {
-                aiRuntimeConfigService.applyRuntimeSettings(embReq);
+        if (tryAiEngine) {
+            try {
+                Map<String, Object> embReq = new HashMap<>();
+                embReq.put("text", text);
+                if (aiRuntimeConfigService != null) {
+                    aiRuntimeConfigService.applyRuntimeSettings(embReq);
+                }
+                Map<String, Object> embResp = getEffectiveRestClient().post()
+                        .uri("/v1/embeddings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(embReq)
+                        .retrieve()
+                        .body(Map.class);
+                if (embResp != null && embResp.get("embedding") instanceof List<?> vList) {
+                    return formatVector(vList);
+                }
+            } catch (Exception ex) {
+                log.debug("[RAG-Embedding] AI Engine /v1/embeddings không khả dụng, thử Gemini trực tiếp: {}", ex.getMessage());
             }
-            Map<String, Object> embResp = getEffectiveRestClient().post()
-                    .uri("/v1/embeddings")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(embReq)
-                    .retrieve()
-                    .body(Map.class);
-            if (embResp != null && embResp.get("embedding") instanceof List<?> vList) {
-                return formatVector(vList);
-            }
-        } catch (Exception ex) {
-            log.debug("[RAG-Embedding] AI Engine /v1/embeddings không khả dụng, thử Gemini trực tiếp: {}", ex.getMessage());
         }
         if (geminiDirectClient != null) {
             Long wsId = tenantAccessService != null ? tenantAccessService.resolveReadWorkspaceId(null) : null;

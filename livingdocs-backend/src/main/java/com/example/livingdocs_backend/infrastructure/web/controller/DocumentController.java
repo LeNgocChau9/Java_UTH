@@ -303,7 +303,7 @@ public class DocumentController {
 
     @GetMapping("/chunks")
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
-    @Operation(summary = "Danh sách khối tri thức RAG (Chunks)", description = "Liệt kê các đoạn chunk trong knowledge_chunks kèm số ký tự, nguồn tài liệu và trạng thái lập chỉ mục.")
+    @Operation(summary = "Danh sách chunk RAG", description = "Liệt kê các đoạn chunk trong knowledge_chunks kèm số ký tự, nguồn tài liệu và trạng thái lập chỉ mục.")
     public ResponseEntity<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse> listKnowledgeChunks(
             @RequestParam(required = false) Long repoId,
             @RequestParam(required = false) Long docId,
@@ -315,7 +315,7 @@ public class DocumentController {
 
     @PostMapping("/chunks")
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
-    @Operation(summary = "Thêm khối tri thức thủ công", description = "Cho phép người dùng thêm trực tiếp một khối tri thức tùy chỉnh vào kho lưu trữ để ZAZA AI sử dụng khi trả lời.")
+    @Operation(summary = "Thêm chunk thủ công", description = "Cho phép người dùng thêm trực tiếp một chunk tùy chỉnh vào kho lưu trữ để ZAZA AI sử dụng khi trả lời.")
     public ResponseEntity<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem> createKnowledgeChunk(
             @RequestBody Map<String, Object> body) {
         Long repoId = body.get("repositoryId") instanceof Number n ? n.longValue() : null;
@@ -328,7 +328,7 @@ public class DocumentController {
 
     @PutMapping("/chunks/{chunkId}")
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
-    @Operation(summary = "Cập nhật khối tri thức", description = "Chỉnh sửa nội dung/nguồn của một chunk và tự động lập lại chỉ mục vector.")
+    @Operation(summary = "Cập nhật chunk", description = "Chỉnh sửa nội dung/nguồn của một chunk và tự động lập lại chỉ mục vector.")
     public ResponseEntity<com.example.livingdocs_backend.application.dto.document.KnowledgeChunkPageResponse.KnowledgeChunkItem> updateKnowledgeChunk(
             @PathVariable Long chunkId,
             @RequestBody Map<String, Object> body) {
@@ -339,10 +339,10 @@ public class DocumentController {
 
     @DeleteMapping("/chunks/{chunkId}")
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
-    @Operation(summary = "Xóa khối tri thức", description = "Xóa một chunk khỏi bảng knowledge_chunks.")
+    @Operation(summary = "Xóa chunk", description = "Xóa một chunk khỏi bảng knowledge_chunks.")
     public ResponseEntity<Map<String, Object>> deleteKnowledgeChunk(@PathVariable Long chunkId) {
         documentServicePort.deleteKnowledgeChunk(chunkId);
-        return ResponseEntity.ok(Map.of("status", 200, "message", "Đã xóa khối tri thức #" + chunkId));
+        return ResponseEntity.ok(Map.of("status", 200, "message", "Đã xóa chunk #" + chunkId));
     }
 
     @DeleteMapping("/{docId}")

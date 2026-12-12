@@ -75,6 +75,12 @@ public class CodeIndexService implements CodeIndexServicePort {
     @Autowired(required = false)
     private TenantAccessService tenantAccessService;
 
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.application.port.GitHubClientPort gitHubClient;
+
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataGitHubConnectionRepository gitHubConnectionRepository;
+
     @Autowired
     public CodeIndexService(
             CodeEntityRepositoryPort codeEntityRepository,
@@ -135,6 +141,10 @@ public class CodeIndexService implements CodeIndexServicePort {
     @Override
     @Transactional
     public List<CodeEntity> indexFile(Long repositoryId, String filePath, String sourceCode, String commitHash) {
+        return indexFileInternal(repositoryId, filePath, sourceCode, commitHash, true);
+    }
+
+    private List<CodeEntity> indexFileInternal(Long repositoryId, String filePath, String sourceCode, String commitHash, boolean tryAiEngine) {
         if (tenantAccessService != null && repositoryId != null) {
             tenantAccessService.requireRepositoryAccess(repositoryId);
         }
@@ -145,29 +155,163 @@ public class CodeIndexService implements CodeIndexServicePort {
             return Collections.emptyList();
         }
 
-        // 1. Gọi FastAPI /v1/ast/extract
-        AstExtractResponseDto response;
-        try {
-            response = extractAstRaw(repositoryId, filePath, sourceCode, commitHash);
-        } catch (Exception ex) {
-            log.warn("Không thể bóc tách AST từ AI Engine cho file={}, trả về danh sách hiện có: {}", filePath, ex.getMessage());
-            List<CodeEntity> existing = getEntitiesByFile(repositoryId, filePath);
-            return existing != null ? existing : Collections.emptyList();
+        AstExtractResponseDto response = null;
+        if (tryAiEngine) {
+            try {
+                response = extractAstRaw(repositoryId, filePath, sourceCode, commitHash);
+            } catch (Exception ex) {
+                log.warn("AI Engine /v1/ast/extract không phản hồi cho file={}, chuyển sang bộ bóc tách dự phòng: {}", filePath, ex.getMessage());
+            }
         }
 
-        if (response == null || response.entities() == null || response.entities().isEmpty()) {
-            log.warn("Không tìm thấy entity nào từ kết quả AST cho file={}", filePath);
-            return Collections.emptyList();
-        }
-
-        // 2. Xóa các entity cũ của file này trong repo để cập nhật mới nhất
-        // (idempotent)
-        codeEntityRepository.deleteByRepositoryIdAndFilePath(repositoryId, filePath);
-
-        // 3. Chuyển đổi và lưu vào CSDL
         Instant now = Instant.now();
         List<CodeEntity> domainEntities = new ArrayList<>();
 
+        if (response != null && response.entities() != null && !response.entities().isEmpty()) {
+            List<String> fileImports = (response.imports() != null && !response.imports().isEmpty())
+                    ? response.imports()
+                    : Collections.emptyList();
+            String fileExtends = response.extends_class();
+            List<String> fileImplements = response.implements_interfaces();
+
+            for (AstExtractResponseDto.CodeEntityItemDto item : response.entities()) {
+                List<String> itemImports = (item.imports() != null && !item.imports().isEmpty())
+                        ? item.imports()
+                        : fileImports;
+                String itemExtends = item.extends_class() != null ? item.extends_class() : fileExtends;
+                List<String> itemImplements = (item.implements_interfaces() != null && !item.implements_interfaces().isEmpty())
+                        ? item.implements_interfaces()
+                        : fileImplements;
+                List<String> itemCalls = item.call_targets();
+
+                domainEntities.add(CodeEntity.builder()
+                        .repositoryId(repositoryId)
+                        .filePath(filePath)
+                        .entityType(item.entity_type())
+                        .className(item.class_name())
+                        .methodName(item.method_name())
+                        .signature(item.signature())
+                        .returnType(item.return_type())
+                        .parameters(item.parameters())
+                        .startLine(item.start_line())
+                        .endLine(item.end_line())
+                        .commitHash(commitHash != null ? commitHash : "head")
+                        .docStatus(item.doc_status() != null ? item.doc_status() : "UNDOCUMENTED")
+                        .imports(itemImports != null && !itemImports.isEmpty() ? String.join(",", itemImports) : null)
+                        .extendsClass(itemExtends)
+                        .implementsInterfaces(itemImplements != null && !itemImplements.isEmpty() ? String.join(",", itemImplements) : null)
+                        .callTargets(itemCalls != null && !itemCalls.isEmpty() ? String.join(",", itemCalls) : null)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .build());
+            }
+        } else {
+            domainEntities.addAll(extractFallbackAst(repositoryId, filePath, sourceCode, commitHash, now));
+        }
+
+        if (domainEntities.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        codeEntityRepository.deleteByRepositoryIdAndFilePath(repositoryId, filePath);
+        List<CodeEntity> saved = codeEntityRepository.saveAll(domainEntities);
+        log.info("Lưu thành công {} code entities cho repo={}, file={}", saved.size(), repositoryId, filePath);
+        return saved;
+    }
+
+    @Override
+    public DocCoverageResponseDto scanRepositoryAst(Long repositoryId, String branch, Long actorId) {
+        if (repositoryId == null || repositoryRepository == null) {
+            return DocCoverageResponseDto.builder()
+                    .repositoryId(repositoryId)
+                    .totalEntities(0)
+                    .documentedEntities(0)
+                    .undocumentedEntities(0)
+                    .coveragePercentage(0.0)
+                    .build();
+        }
+        if (tenantAccessService != null) {
+            tenantAccessService.requireRepositoryAccess(repositoryId);
+        }
+
+        var repoOpt = repositoryRepository.findById(repositoryId);
+        if (repoOpt.isEmpty()) {
+            return calculateRepositoryCoverage(repositoryId);
+        }
+        var repo = repoOpt.get();
+        String repoFullName = repo.getRepoFullName();
+        if (!StringUtils.hasText(repoFullName) || !repoFullName.contains("/")) {
+            return calculateRepositoryCoverage(repositoryId);
+        }
+        String[] parts = repoFullName.split("/", 2);
+        String owner = parts[0].trim();
+        String repoName = parts[1].trim();
+        String effectiveBranch = StringUtils.hasText(branch)
+                ? branch.trim()
+                : (StringUtils.hasText(repo.getDefaultBranch()) ? repo.getDefaultBranch().trim() : "main");
+
+        String token = resolveTokenForRepo(repo, actorId);
+
+        List<String> candidateFiles = new ArrayList<>();
+        if (gitHubClient != null) {
+            try {
+                var treeItems = gitHubClient.getRepositoryTree(token, owner, repoName, effectiveBranch, true);
+                if (treeItems != null) {
+                    for (var item : treeItems) {
+                        if (item == null || !StringUtils.hasText(item.path())) continue;
+                        if ("tree".equalsIgnoreCase(item.type())) continue;
+                        String path = item.path().trim();
+                        if (isScannableSourceFile(path)) {
+                            candidateFiles.add(path);
+                        }
+                    }
+                }
+            } catch (Exception ex) {
+                log.warn("[ScanRepoAST] Không lấy được git tree cho {}: {}", repoFullName, ex.getMessage());
+            }
+        }
+
+        candidateFiles.sort(Comparator
+                .comparingInt((String p) -> scoreSourcePriority(p))
+                .thenComparing(Comparator.naturalOrder()));
+        if (candidateFiles.size() > 40) {
+            candidateFiles = candidateFiles.subList(0, 40);
+        }
+
+        boolean aiEngineReachable = true;
+        int scannedFiles = 0;
+        for (String filePath : candidateFiles) {
+            String sourceCode = fetchSourceFileContent(token, owner, repoName, repoFullName, filePath, effectiveBranch);
+            if (!StringUtils.hasText(sourceCode)) {
+                continue;
+            }
+            if (aiEngineReachable) {
+                try {
+                    AstExtractResponseDto ast = extractAstRaw(repositoryId, filePath, sourceCode, effectiveBranch);
+                    if (ast != null && ast.entities() != null && !ast.entities().isEmpty()) {
+                        saveExtractedEntities(repositoryId, filePath, effectiveBranch, ast);
+                        scannedFiles++;
+                        continue;
+                    }
+                } catch (Exception ex) {
+                    aiEngineReachable = false;
+                    log.warn("[ScanRepoAST] AI Engine tạm không phản hồi, chuyển toàn bộ sang bộ bóc tách nội bộ: {}", ex.getMessage());
+                }
+            }
+            List<CodeEntity> saved = indexFileInternal(repositoryId, filePath, sourceCode, effectiveBranch, false);
+            if (!saved.isEmpty()) {
+                scannedFiles++;
+            }
+        }
+
+        autoLinkExistingRepoDocsToEntities(repositoryId);
+        log.info("[ScanRepoAST] Hoàn tất quét AST cho repo {} ({} files).", repoFullName, scannedFiles);
+        return calculateRepositoryCoverage(repositoryId);
+    }
+
+    private void saveExtractedEntities(Long repositoryId, String filePath, String commitHash, AstExtractResponseDto response) {
+        Instant now = Instant.now();
+        List<CodeEntity> domainEntities = new ArrayList<>();
         List<String> fileImports = (response.imports() != null && !response.imports().isEmpty())
                 ? response.imports()
                 : Collections.emptyList();
@@ -175,16 +319,14 @@ public class CodeIndexService implements CodeIndexServicePort {
         List<String> fileImplements = response.implements_interfaces();
 
         for (AstExtractResponseDto.CodeEntityItemDto item : response.entities()) {
-            List<String> itemImports = (item.imports() != null && !item.imports().isEmpty())
-                    ? item.imports()
-                    : fileImports;
+            List<String> itemImports = (item.imports() != null && !item.imports().isEmpty()) ? item.imports() : fileImports;
             String itemExtends = item.extends_class() != null ? item.extends_class() : fileExtends;
             List<String> itemImplements = (item.implements_interfaces() != null && !item.implements_interfaces().isEmpty())
                     ? item.implements_interfaces()
                     : fileImplements;
             List<String> itemCalls = item.call_targets();
 
-            CodeEntity entity = CodeEntity.builder()
+            domainEntities.add(CodeEntity.builder()
                     .repositoryId(repositoryId)
                     .filePath(filePath)
                     .entityType(item.entity_type())
@@ -203,14 +345,258 @@ public class CodeIndexService implements CodeIndexServicePort {
                     .callTargets(itemCalls != null && !itemCalls.isEmpty() ? String.join(",", itemCalls) : null)
                     .createdAt(now)
                     .updatedAt(now)
-                    .build();
-
-            domainEntities.add(entity);
+                    .build());
         }
+        if (!domainEntities.isEmpty()) {
+            codeEntityRepository.deleteByRepositoryIdAndFilePath(repositoryId, filePath);
+            codeEntityRepository.saveAll(domainEntities);
+        }
+    }
 
-        List<CodeEntity> saved = codeEntityRepository.saveAll(domainEntities);
-        log.info("Lưu thành công {} code entities cho repo={}, file={}", saved.size(), repositoryId, filePath);
-        return saved;
+    private void autoLinkExistingRepoDocsToEntities(Long repositoryId) {
+        if (repositoryId == null || documentRepositoryPort == null || documentVersionRepositoryPort == null || docCodeLinkRepository == null) {
+            return;
+        }
+        try {
+            List<Document> activeDocs = documentRepositoryPort.findByRepoId(repositoryId).stream()
+                    .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                    .toList();
+            if (activeDocs.isEmpty()) {
+                return;
+            }
+            List<CodeEntity> entities = codeEntityRepository.findByRepositoryId(repositoryId);
+            if (entities == null || entities.isEmpty()) {
+                return;
+            }
+
+            Set<Long> linkedEntityIds = new HashSet<>();
+            for (DocCodeLinkEntity existing : docCodeLinkRepository.findByRepositoryId(repositoryId)) {
+                if (existing.getEntityId() != null) {
+                    linkedEntityIds.add(existing.getEntityId());
+                }
+            }
+
+            List<DocCodeLinkEntity> newLinks = new ArrayList<>();
+            List<CodeEntity> updatedEntities = new ArrayList<>();
+            for (Document doc : activeDocs) {
+                var latestVerOpt = documentVersionRepositoryPort.findLatestByDocId(doc.getDocId());
+                String content = latestVerOpt.map(DocumentVersion::getContent).orElse("");
+                if (!StringUtils.hasText(content)) continue;
+
+                for (CodeEntity e : entities) {
+                    if ("FIELD".equalsIgnoreCase(e.getEntityType())) continue;
+                    boolean matched = false;
+                    if (StringUtils.hasText(e.getMethodName()) && e.getMethodName().length() >= 3 && content.contains(e.getMethodName())) {
+                        matched = true;
+                    } else if (!StringUtils.hasText(e.getMethodName()) && StringUtils.hasText(e.getClassName()) && e.getClassName().length() >= 3 && content.contains(e.getClassName())) {
+                        matched = true;
+                    }
+                    if (matched) {
+                        if (e.getEntityId() != null && linkedEntityIds.add(e.getEntityId())) {
+                            newLinks.add(DocCodeLinkEntity.builder()
+                                    .documentId(doc.getDocId())
+                                    .entityId(e.getEntityId())
+                                    .filePath(e.getFilePath() != null ? e.getFilePath() : "")
+                                    .className(e.getClassName())
+                                    .methodName(e.getMethodName())
+                                    .createdAt(Instant.now())
+                                    .build());
+                        }
+                        if (!"DOCUMENTED".equalsIgnoreCase(e.getDocStatus())) {
+                            e.setDocStatus("DOCUMENTED");
+                            e.setUpdatedAt(Instant.now());
+                            updatedEntities.add(e);
+                        }
+                    }
+                }
+            }
+            if (!newLinks.isEmpty()) {
+                docCodeLinkRepository.saveAll(newLinks);
+            }
+            if (!updatedEntities.isEmpty()) {
+                codeEntityRepository.saveAll(updatedEntities);
+            }
+        } catch (Exception ex) {
+            log.debug("[ScanRepoAST] Bỏ qua auto-link tài liệu hiện có: {}", ex.getMessage());
+        }
+    }
+
+    private String resolveTokenForRepo(com.example.livingdocs_backend.infrastructure.persistence.entity.RepositoryEntity repo, Long actorId) {
+        if (gitHubConnectionRepository == null) return "";
+        if (actorId != null && repo.getWorkspaceId() != null) {
+            var userConn = gitHubConnectionRepository.findByWorkspaceIdAndUserId(repo.getWorkspaceId(), actorId);
+            if (userConn.isPresent() && isUsableToken(userConn.get().getAccessTokenEncrypted())) {
+                return userConn.get().getAccessTokenEncrypted();
+            }
+        }
+        if (repo.getConnectionId() != null) {
+            var conn = gitHubConnectionRepository.findById(repo.getConnectionId());
+            if (conn.isPresent() && isUsableToken(conn.get().getAccessTokenEncrypted())) {
+                return conn.get().getAccessTokenEncrypted();
+            }
+        }
+        if (repo.getWorkspaceId() != null) {
+            var primary = gitHubConnectionRepository.findFirstByWorkspaceIdOrderByUpdatedAtDesc(repo.getWorkspaceId());
+            if (primary.isPresent() && isUsableToken(primary.get().getAccessTokenEncrypted())) {
+                return primary.get().getAccessTokenEncrypted();
+            }
+        }
+        return "";
+    }
+
+    private boolean isUsableToken(String token) {
+        return StringUtils.hasText(token)
+                && !"DUMMY_TOKEN".equalsIgnoreCase(token.trim())
+                && !"placeholder".equalsIgnoreCase(token.trim())
+                && !token.startsWith("enc:v1:");
+    }
+
+    private String fetchSourceFileContent(String token, String owner, String repoName, String repoFullName, String filePath, String branch) {
+        if (gitHubClient != null) {
+            try {
+                String content = gitHubClient.getFileContent(token, owner, repoName, filePath, branch);
+                if (StringUtils.hasText(content)) {
+                    return content;
+                }
+            } catch (Exception ignored) {}
+        }
+        try {
+            String rawUrl = "https://raw.githubusercontent.com/" + repoFullName + "/" + branch + "/" + filePath;
+            return RestClient.create().get().uri(rawUrl).retrieve().body(String.class);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private boolean isScannableSourceFile(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.contains("node_modules/") || lower.contains("/target/") || lower.contains("/build/")
+                || lower.contains("/dist/") || lower.contains("/.next/") || lower.contains("/.git/")
+                || lower.contains("/venv/") || lower.contains("__pycache__/")
+                || lower.contains("/test/") || lower.contains("/tests/") || lower.contains("__tests__/")
+                || lower.endsWith(".min.js") || lower.endsWith(".d.ts")
+                || lower.endsWith(".spec.ts") || lower.endsWith(".spec.tsx") || lower.endsWith(".test.ts")) {
+            return false;
+        }
+        return lower.endsWith(".java") || lower.endsWith(".py")
+                || lower.endsWith(".ts") || lower.endsWith(".tsx")
+                || lower.endsWith(".js") || lower.endsWith(".jsx")
+                || lower.endsWith(".sql");
+    }
+
+    private int scoreSourcePriority(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.contains("controller") || lower.contains("service") || lower.contains("/api/")) return 0;
+        if (lower.endsWith(".java") || lower.endsWith(".py")) return 1;
+        if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return 2;
+        if (lower.endsWith(".js") || lower.endsWith(".jsx")) return 3;
+        return 4;
+    }
+
+    private List<CodeEntity> extractFallbackAst(Long repositoryId, String filePath, String sourceCode, String commitHash, Instant now) {
+        List<CodeEntity> out = new ArrayList<>();
+        String lower = filePath.toLowerCase(Locale.ROOT);
+        String[] lines = sourceCode.replace("\r\n", "\n").split("\n");
+        String defaultClass = extractSimpleClassName(filePath);
+        if (!StringUtils.hasText(defaultClass)) defaultClass = "Module";
+        String commit = StringUtils.hasText(commitHash) ? commitHash : "head";
+
+        if (lower.endsWith(".java")) {
+            Pattern typePat = Pattern.compile("^\\s*(?:public|protected|private)?\\s*(?:abstract|final|static)?\\s*(class|interface|enum|record)\\s+([A-Za-z_][A-Za-z0-9_]*)");
+            Pattern methodPat = Pattern.compile("^\\s*(?:public|protected|private)\\s+(?:static\\s+|final\\s+|synchronized\\s+|abstract\\s+)*(?:<[^>]+>\\s+)?([A-Za-z0-9_<>,\\[\\]?\\s]+?)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\(([^)]*)\\)");
+            String currentClass = defaultClass;
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                Matcher tm = typePat.matcher(line);
+                if (tm.find()) {
+                    String kind = tm.group(1).toUpperCase(Locale.ROOT);
+                    currentClass = tm.group(2);
+                    out.add(buildFallbackEntity(repositoryId, filePath, kind, currentClass, null, line.trim(), i + 1, i + 1, commit, now));
+                    continue;
+                }
+                Matcher mm = methodPat.matcher(line);
+                if (mm.find()) {
+                    String mName = mm.group(2);
+                    if (Set.of("if", "for", "while", "switch", "catch", "return", "new").contains(mName)) continue;
+                    out.add(buildFallbackEntity(repositoryId, filePath, "METHOD", currentClass, mName, line.trim(), i + 1, i + 1, commit, now));
+                }
+            }
+        } else if (lower.endsWith(".py")) {
+            Pattern classPat = Pattern.compile("^(\\s*)class\\s+([A-Za-z_][A-Za-z0-9_]*)");
+            Pattern defPat = Pattern.compile("^(\\s*)(?:async\\s+)?def\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)");
+            String currentClass = defaultClass;
+            int classIndent = -1;
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                Matcher cm = classPat.matcher(line);
+                if (cm.find()) {
+                    classIndent = cm.group(1).length();
+                    currentClass = cm.group(2);
+                    out.add(buildFallbackEntity(repositoryId, filePath, "CLASS", currentClass, null, line.trim(), i + 1, i + 1, commit, now));
+                    continue;
+                }
+                Matcher dm = defPat.matcher(line);
+                if (dm.find()) {
+                    int indent = dm.group(1).length();
+                    String fn = dm.group(2);
+                    String cls = (classIndent >= 0 && indent > classIndent) ? currentClass : defaultClass;
+                    String kind = (classIndent >= 0 && indent > classIndent) ? "METHOD" : "FUNCTION";
+                    out.add(buildFallbackEntity(repositoryId, filePath, kind, cls, fn, line.trim(), i + 1, i + 1, commit, now));
+                }
+            }
+        } else if (lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".js") || lower.endsWith(".jsx")) {
+            Pattern typePat = Pattern.compile("^\\s*(?:export\\s+)?(?:default\\s+)?(?:abstract\\s+)?(class|interface|type)\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
+            Pattern fnPat = Pattern.compile("^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?function\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(([^)]*)\\)");
+            Pattern arrowPat = Pattern.compile("^\\s*(?:export\\s+)?const\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:async\\s+)?\\(([^)]*)\\)\\s*=>");
+            String currentClass = defaultClass;
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                Matcher tm = typePat.matcher(line);
+                if (tm.find()) {
+                    String rawKind = tm.group(1).toUpperCase(Locale.ROOT);
+                    String kind = "TYPE".equals(rawKind) ? "INTERFACE" : rawKind;
+                    currentClass = tm.group(2);
+                    out.add(buildFallbackEntity(repositoryId, filePath, kind, currentClass, null, line.trim(), i + 1, i + 1, commit, now));
+                    continue;
+                }
+                Matcher fm = fnPat.matcher(line);
+                if (fm.find()) {
+                    out.add(buildFallbackEntity(repositoryId, filePath, "FUNCTION", currentClass, fm.group(1), line.trim(), i + 1, i + 1, commit, now));
+                    continue;
+                }
+                Matcher am = arrowPat.matcher(line);
+                if (am.find()) {
+                    out.add(buildFallbackEntity(repositoryId, filePath, "FUNCTION", currentClass, am.group(1), line.trim(), i + 1, i + 1, commit, now));
+                }
+            }
+        } else if (lower.endsWith(".sql")) {
+            Pattern sqlPat = Pattern.compile("^\\s*CREATE\\s+(?:OR\\s+REPLACE\\s+)?(TABLE|VIEW|FUNCTION|PROCEDURE)\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
+            for (int i = 0; i < lines.length; i++) {
+                Matcher sm = sqlPat.matcher(lines[i]);
+                if (sm.find()) {
+                    String kind = "TABLE".equalsIgnoreCase(sm.group(1)) ? "CLASS" : "FUNCTION";
+                    out.add(buildFallbackEntity(repositoryId, filePath, kind, sm.group(2).replace("\"", ""), null, lines[i].trim(), i + 1, i + 1, commit, now));
+                }
+            }
+        }
+        return out;
+    }
+
+    private CodeEntity buildFallbackEntity(Long repoId, String filePath, String type, String className, String methodName, String signature, int start, int end, String commit, Instant now) {
+        return CodeEntity.builder()
+                .repositoryId(repoId)
+                .filePath(filePath)
+                .entityType(type)
+                .className(className)
+                .methodName(methodName)
+                .signature(signature.length() > 450 ? signature.substring(0, 450) : signature)
+                .startLine(start)
+                .endLine(end)
+                .commitHash(commit)
+                .docStatus("UNDOCUMENTED")
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
     }
 
     @Override
@@ -336,7 +722,7 @@ public class CodeIndexService implements CodeIndexServicePort {
                         .totalEntities(0)
                         .totalGaps(0)
                         .documentedEntities(0)
-                        .coveragePercentage(100.0)
+                        .coveragePercentage(0.0)
                         .totalClasses(0)
                         .totalInterfaces(0)
                         .totalMethods(0)
@@ -528,7 +914,7 @@ public class CodeIndexService implements CodeIndexServicePort {
         double coveragePct = totalEntities > 0
                 ? BigDecimal.valueOf((double) documentedCount * 100 / totalEntities)
                         .setScale(2, RoundingMode.HALF_UP).doubleValue()
-                : 100.0;
+                : 0.0;
 
         return DocGapSummaryDto.builder()
                 .repositoryId(repositoryId)

@@ -122,7 +122,8 @@ public class CodeEntityController {
                 throw new RuntimeException("Không thể đẩy tác vụ REPO_SCAN vào hàng đợi: " + ex.getMessage(), ex);
             }
         }
-        return ResponseEntity.ok(codeIndexService.calculateRepositoryCoverage(repositoryId));
+        Long actorId = userPrincipal != null ? userPrincipal.getUserId() : null;
+        return ResponseEntity.ok(codeIndexService.scanRepositoryAst(repositoryId, branch, actorId));
     }
 
     @PostMapping("/scan")

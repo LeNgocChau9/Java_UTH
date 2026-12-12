@@ -179,6 +179,15 @@ export const codeEntityService = {
     return res.data;
   },
 
+  async scanRepository(repositoryId: number, branch?: string): Promise<DocCoverageDto> {
+    const res = await apiClient.post<DocCoverageDto>(
+      `/api/v1/code-entities/repository/${repositoryId}/scan`,
+      null,
+      { params: branch ? { branch } : undefined }
+    );
+    return res.data;
+  },
+
   /**
    * Tính toán tỷ lệ bao phủ tài liệu (% Coverage) của một file
    */

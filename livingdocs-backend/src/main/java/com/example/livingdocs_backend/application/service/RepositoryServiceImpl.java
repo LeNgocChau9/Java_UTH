@@ -72,6 +72,9 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
     @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.github.GitHubOAuthClient gitHubOAuthClient;
 
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataCodeEntityRepository codeEntityRepository;
+
     @org.springframework.beans.factory.annotation.Value("${app.public-backend-url:https://livingdocs-backend.onrender.com}")
     private String publicBackendUrl;
 
@@ -213,6 +216,22 @@ public class RepositoryServiceImpl implements RepositoryServicePort {
             repo.setLastSyncedAt(now);
             repo.setUpdatedAt(now);
             repositoryRepository.save(repo);
+
+            // 5. Nếu kho chưa có dữ liệu AST trong code_entities, tự đẩy tác vụ quét AST nền
+            if (codeEntityRepository != null && jobQueue != null && objectMapper != null) {
+                try {
+                    if (codeEntityRepository.findByRepositoryId(repo.getRepositoryId()).isEmpty()) {
+                        var scanPayload = com.example.livingdocs_backend.application.dto.job.RepoScanJobPayload.builder()
+                                .repositoryId(repo.getRepositoryId())
+                                .branch(repo.getDefaultBranch())
+                                .actorId(currentUserId)
+                                .build();
+                        jobQueue.enqueue("REPO_SCAN", objectMapper.writeValueAsString(scanPayload));
+                    }
+                } catch (Exception ex) {
+                    log.debug("[SyncRepo] Bỏ qua đẩy REPO_SCAN nền cho {}: {}", repo.getRepoFullName(), ex.getMessage());
+                }
+            }
 
             String summaryMessage = commitSummary.missedCommitsCount() > 0
                     ? String.format("Đồng bộ thành công! Phát hiện & bù %d commit bị thiếu (từ %s → %s).",

@@ -52,33 +52,24 @@ public class RepoScanJobHandler implements JobHandler {
                 Map.of("repositoryId", repoId != null ? repoId : 0L)
         );
 
-        List<CodeEntity> entities = codeIndexService.getEntitiesByRepository(repoId);
-
         jobStreamService.publishProgress(
                 job.getJobId(),
                 "EXTRACTING_AST",
                 45,
-                "Đang tổng hợp thực thể AST trong kho lưu trữ...",
-                Map.of("entitiesCount", entities.size())
+                "Đang quét mã nguồn và bóc tách thực thể AST từ kho lưu trữ...",
+                Map.of("repositoryId", repoId != null ? repoId : 0L)
         );
+
+        DocCoverageResponseDto coverage = codeIndexService.scanRepositoryAst(repoId, payload.getBranch(), payload.getActorId());
 
         jobStreamService.publishProgress(
                 job.getJobId(),
                 "RAG_CONTEXT",
-                70,
-                "Đang đối chiếu chỉ mục tài liệu và khoảng trống (Gaps)...",
-                Map.of("repositoryId", repoId != null ? repoId : 0L)
+                85,
+                "Đang tổng hợp độ bao phủ và đối chiếu khoảng trống tài liệu...",
+                Map.of("entitiesCount", coverage.getTotalEntities())
         );
 
-        jobStreamService.publishProgress(
-                job.getJobId(),
-                "LLM_GENERATING",
-                88,
-                "Đang tính toán thống kê độ bao phủ tài liệu toàn repo...",
-                null
-        );
-
-        DocCoverageResponseDto coverage = codeIndexService.calculateRepositoryCoverage(repoId);
         job.setResultJson(objectMapper.writeValueAsString(coverage));
 
         jobStreamService.publishProgress(

@@ -45,6 +45,13 @@ public interface CodeIndexServicePort {
     DocCoverageResponseDto calculateRepositoryCoverage(Long repositoryId);
 
     /**
+     * Quét AST toàn bộ file mã nguồn trong kho lưu trữ từ GitHub, lưu code_entities và tự động đối chiếu với tài liệu hiện có.
+     */
+    default DocCoverageResponseDto scanRepositoryAst(Long repositoryId, String branch, Long actorId) {
+        return calculateRepositoryCoverage(repositoryId);
+    }
+
+    /**
      * Tính toán tỷ lệ bao phủ tài liệu (% Coverage) cho một file cụ thể trong
      * repository.
      */
