@@ -50,7 +50,7 @@ public class ExternalDocWriteBackService {
     private final ObjectMapper objectMapper;
 
     @Autowired(required = false)
-    private ExternalDocSyncAnalyzerService externalDocSyncAnalyzerService;
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataRepositoryRepository repositoryRepository;
@@ -378,11 +378,21 @@ public class ExternalDocWriteBackService {
         if (explicitPatches != null && !explicitPatches.isEmpty()) {
             return explicitPatches;
         }
-        if (docId != null && externalDocSyncAnalyzerService != null) {
+        if (docId != null && jdbcTemplate != null) {
             try {
-                var cached = externalDocSyncAnalyzerService.getCachedSyncResult(docId);
-                if (cached.isPresent() && cached.get().suggestions() != null && !cached.get().suggestions().isEmpty()) {
-                    return cached.get().suggestions();
+                List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                        "SELECT suggestions_json FROM external_doc_sync_cache WHERE document_id = ?",
+                        docId
+                );
+                if (!rows.isEmpty()) {
+                    JsonNode root = objectMapper.readTree(String.valueOf(rows.get(0).get("suggestions_json")));
+                    List<ExternalDocSyncAnalyzerService.DocPatchSuggestion> suggestions = objectMapper.convertValue(
+                            root.path("suggestions"),
+                            new TypeReference<List<ExternalDocSyncAnalyzerService.DocPatchSuggestion>>() {}
+                    );
+                    if (suggestions != null && !suggestions.isEmpty()) {
+                        return suggestions;
+                    }
                 }
             } catch (Exception ignored) {
             }
