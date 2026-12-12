@@ -675,12 +675,6 @@ function KhoangTrongTaiLieuContent() {
                               <code>{item.signature}</code>
                             </div>
                           )}
-
-                          {item.suggestedDocTitle && (
-                            <p className="mt-1 text-[11px] text-slate-500 italic">
-                              💡 Gợi ý: {item.suggestedDocTitle}
-                            </p>
-                          )}
                         </td>
 
                         {/* 3. Tệp & Gói thư mục */}
