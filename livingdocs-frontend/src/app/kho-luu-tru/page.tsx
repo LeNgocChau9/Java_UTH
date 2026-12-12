@@ -171,7 +171,7 @@ export default function RepoManagementPage() {
       isOpen: true,
       type: "blocking",
       loading: true,
-      title: `Kiểm tra Chặn Merge Gate (PrMergeBlocking) - PR #${prNumber}`,
+      title: `Kiểm tra Chặn Hợp nhất - PR #${prNumber}`,
       data: null,
       repoId,
       prNumber,
@@ -240,8 +240,8 @@ export default function RepoManagementPage() {
           revokedOrExpired: true,
           status: problematicConn.status,
           message: isExpired
-            ? `CẢNH BÁO: Mã khóa truy cập GitHub (Token) của tài khoản @${problematicConn.githubUsername} đã hết hạn. Các tiến trình đồng bộ và phát hiện sai lệch tài liệu có thể bị gián đoạn!`
-            : `CẢNH BÁO BẢO MẬT: Mã khóa truy cập GitHub (Token) của tài khoản @${problematicConn.githubUsername} đã bị thu hồi (Revoked) trên GitHub hoặc không còn quyền hợp lệ!`,
+            ? `CẢNH BÁO: Mã khóa truy cập GitHub của tài khoản @${problematicConn.githubUsername} đã hết hạn. Các tiến trình đồng bộ và phát hiện sai lệch tài liệu có thể bị gián đoạn!`
+            : `CẢNH BÁO BẢO MẬT: Mã khóa truy cập GitHub của tài khoản @${problematicConn.githubUsername} đã bị thu hồi trên GitHub hoặc không còn quyền hợp lệ!`,
           renewUrl: problematicConn.renewUrl || "/api/auth/github?mode=link",
         });
       } else {
@@ -1349,7 +1349,7 @@ export default function RepoManagementPage() {
             <form onSubmit={handleAddRepo} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                  Tên Repository (Owner/Repo) <span style={{ color: "#ef4444" }}>*</span>
+                  Tên kho lưu trữ <span style={{ color: "#ef4444" }}>*</span>
                 </label>
                 <input
                   className="ld-input"
@@ -1362,7 +1362,7 @@ export default function RepoManagementPage() {
 
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                  Nhánh mặc định (Default Branch)
+                  Nhánh mặc định
                 </label>
                 <input
                   className="ld-input"
@@ -1649,7 +1649,7 @@ export default function RepoManagementPage() {
                               color: prModalState.data?.canMerge || prModalState.data?.decision === "ALLOWED" ? "#065f46" : "#991b1b",
                             }}
                           >
-                            Kết luận Gate: {prModalState.data?.canMerge || prModalState.data?.decision === "ALLOWED" ? "CHO PHÉP MERGE (ALLOWED)" : "CHẶN MERGE (BLOCKED)"}
+                            Kết luận: {prModalState.data?.canMerge || prModalState.data?.decision === "ALLOWED" ? "CHO PHÉP HỢP NHẤT" : "CHẶN HỢP NHẤT"}
                           </div>
                           <div style={{ fontSize: 13, color: "#475569", marginTop: 2 }}>
                             {prModalState.data?.reason || prModalState.data?.message || "Đã kiểm tra chất lượng tài liệu so với mã nguồn."}

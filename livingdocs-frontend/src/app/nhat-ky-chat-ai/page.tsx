@@ -42,7 +42,7 @@ function formatDateTime(iso: string | null): string {
 function sourceLabel(source: string): string {
   switch (source) {
     case "PUBLIC_LANDING":
-      return "Gehihi AI (Landing)";
+      return "Gehihi AI";
     case "RAG_HUB":
       return "AI Q&A Hub";
     default:
@@ -237,7 +237,7 @@ export default function AdminAiChatLogsPage() {
 
         {!isAdmin ? (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-800">
-            Chỉ Quản trị viên (ADMIN) mới có quyền xem nhật ký chat AI.
+            Chỉ Quản trị viên mới có quyền xem nhật ký chat AI.
           </div>
         ) : (
           <>

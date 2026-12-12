@@ -523,7 +523,7 @@ export default function HangDoiXemXetStaffPage() {
         ? (publishedNow
           ? `Tài liệu "${selectedDocDetail.title}" đã xuất bản${hasUnsavedEdit ? ", kèm các sửa nhỏ vừa nhập" : ""}.`
           : `Tài liệu "${selectedDocDetail.title}" đã chuyển quản lý${hasUnsavedEdit ? ", kèm các sửa nhỏ vừa nhập" : ""}.`)
-        : `Tài liệu "${selectedDocDetail.title}" đã bị từ chối (REJECTED) và trả về nhà phát triển kèm lý do.`;
+        : `Tài liệu "${selectedDocDetail.title}" đã bị từ chối và trả về nhà phát triển kèm lý do.`;
 
       setActionSuccessMessage(successText);
       setSelectedDocId(null);
@@ -1121,7 +1121,7 @@ export default function HangDoiXemXetStaffPage() {
                   <p style={{ margin: "2px 0 0", fontSize: 11, color: qualityEvaluation.passed ? "#166534" : "#b91c1c" }}>
                     {qualityEvaluation.passed
                       ? "Tài liệu đạt chuẩn, không có ảo giác AI nghiêm trọng. Đủ điều kiện phê duyệt & gộp Pull Request."
-                      : `Phát hiện ${qualityEvaluation.phantomSymbolsCount} ký hiệu ảo giác (Phantom Symbols) hoặc thiếu thực thể code. Cân nhắc yêu cầu hiệu chỉnh trước khi duyệt!`}
+                      : `Phát hiện ${qualityEvaluation.phantomSymbolsCount} ký hiệu ảo giác hoặc thiếu thực thể code. Cân nhắc yêu cầu hiệu chỉnh trước khi duyệt!`}
                   </p>
                 </div>
               </div>
@@ -1158,7 +1158,7 @@ export default function HangDoiXemXetStaffPage() {
             >
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
                 <AlertTriangle size={16} />
-                Quản lý (Manager) đã trả lại tài liệu yêu cầu Staff hiệu chỉnh:
+                Quản lý đã trả lại tài liệu yêu cầu Nhân viên kiểm duyệt hiệu chỉnh:
               </div>
               <p style={{ margin: 0, fontSize: 13, whiteSpace: "pre-wrap", color: "#78350f" }}>{returnStaffLog.detail}</p>
               <div style={{ fontSize: 11, color: "#b45309", marginTop: 6 }}>
@@ -2073,7 +2073,7 @@ export default function HangDoiXemXetStaffPage() {
                             <div style={{ padding: "8px 14px", background: "#fee2e2", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                               <span style={{ fontSize: 12, fontWeight: 700, color: "#991b1b", display: "flex", alignItems: "center", gap: 6 }}>
                                 <AlertCircle size={14} />
-                                Ký hiệu ma / Ảo giác AI (Phantom Symbols) ({qualityEvaluation.phantomSymbols.length})
+                                Ký hiệu ảo giác AI ({qualityEvaluation.phantomSymbols.length})
                               </span>
                               <span style={{ fontSize: 10, color: "#7f1d1d" }}>
                                 Quét backticks, tên hàm, API paths không có trong code
@@ -2199,7 +2199,7 @@ export default function HangDoiXemXetStaffPage() {
                     <div style={{ padding: "12px 16px", borderBottom: "1px solid #dfe7e4", background: "#f8faf9" }}>
                       <p style={{ fontSize: 13, fontWeight: 600, color: "#0f766e", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
                         <Code2 size={15} />
-                        Mã nguồn tham chiếu (Code Entities AST)
+                        Mã nguồn tham chiếu AST
                       </p>
                     </div>
 
@@ -2363,7 +2363,7 @@ export default function HangDoiXemXetStaffPage() {
                     <div style={{ padding: "12px 16px", borderBottom: "1px solid #dfe7e4", background: "#f8faf9", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <p style={{ fontSize: 13, fontWeight: 600, color: "#0f766e", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
                         <MessageSquare size={15} />
-                        Nhận xét từng mục (Review Comments)
+                        Nhận xét từng mục
                       </p>
                       <span className="ld-badge" style={{ background: "#e0f2fe", color: "#0369a1", fontSize: 11 }}>
                         {reviewCommentsList.length} nhận xét
@@ -2489,7 +2489,7 @@ export default function HangDoiXemXetStaffPage() {
                                     }}
                                   >
                                     <Check size={10} />
-                                    {resolvingCommentId === c.commentId ? "Đang xử lý..." : "Đã khắc phục (Resolve)"}
+                                    {resolvingCommentId === c.commentId ? "Đang xử lý..." : "Đã khắc phục"}
                                   </button>
                                 )}
                               </div>
@@ -2508,7 +2508,7 @@ export default function HangDoiXemXetStaffPage() {
                     </p>
 
                     <label style={{ fontSize: 11, fontWeight: 500, color: "#475569", display: "block", marginBottom: 4 }}>
-                      Ghi chú / Nhận xét (Review comment) hoặc Lý do từ chối:
+                      Ghi chú / Nhận xét hoặc Lý do từ chối:
                     </label>
                     <textarea
                       className="ld-input"

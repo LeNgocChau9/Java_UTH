@@ -642,7 +642,7 @@ export default function AdminUsersPage() {
             <div>
               <p className="font-bold">Không có quyền truy cập</p>
               <p className="mt-1 text-amber-800">
-                Trang quản trị người dùng và nhóm chỉ dành cho tài khoản Quản trị viên (ADMIN).
+                Trang quản trị người dùng và nhóm chỉ dành cho tài khoản Quản trị viên.
               </p>
             </div>
           </div>
@@ -1740,7 +1740,7 @@ export default function AdminUsersPage() {
                       type="button"
                       onClick={() => setNewPasswordInput(generateSecurePassword(12))}
                       className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                      title="Sinh mật khẩu ngẫu nhiên 12 ký tự (CSPRNG)"
+                      title="Sinh mật khẩu ngẫu nhiên 12 ký tự"
                     >
                       <RefreshCw size={13} /> Tạo ngẫu nhiên
                     </button>

@@ -2445,7 +2445,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                  URL Ảnh đại diện (Avatar)
+                  URL Ảnh đại diện
                 </label>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <div
@@ -2811,7 +2811,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     Liên kết GitHub để mở khóa các tính năng:
                   </p>
                   <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12, color: "#475569", lineHeight: 1.6 }}>
-                    <li>Đồng bộ kho mã nguồn (Repositories) vào LivingDocs</li>
+                    <li>Đồng bộ kho mã nguồn vào LivingDocs</li>
                     <li>Theo dõi Pull Request, Commit và phát hiện lệch tài liệu kỹ thuật</li>
                     <li>Nhận cảnh báo tài liệu tự động qua GitHub Webhook</li>
                   </ul>

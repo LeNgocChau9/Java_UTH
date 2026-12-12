@@ -312,7 +312,7 @@ export const InteractiveOptionModal: React.FC<InteractiveOptionModalProps> = ({
                 <div style={{ flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <span style={{ fontWeight: 700, fontSize: "0.9375rem", color: "#1e293b" }}>
-                      Tự chọn từng mục muốn bổ sung (Custom Checklist)
+                      Tự chọn từng mục muốn bổ sung
                     </span>
                     <button
                       type="button"

@@ -93,7 +93,7 @@ public class DocumentController {
 
     @PostMapping("/import/external")
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
-    @Operation(summary = "Nạp tài liệu từ nền tảng ngoài (Google Docs, Confluence, Jira, Markdown)", description = "Nạp tài liệu thông qua MCP / URL từ Google Docs, Confluence hoặc Jira, tự động chuẩn hóa sang Markdown và liên kết mã nguồn.")
+    @Operation(summary = "Liên kết tài liệu ngoài (Google Docs hoặc Confluence)", description = "Liên kết 1 tài liệu chính từ Google Docs hoặc Confluence cho kho lưu trữ và tự động chuẩn hóa sang Markdown.")
     public ResponseEntity<DocumentResponse> importExternal(
             @Valid @RequestBody ImportExternalDocRequest request,
             @AuthenticationPrincipal UserPrincipal userPrincipal) {
@@ -103,6 +103,31 @@ public class DocumentController {
 
         DocumentResponse response = documentServicePort.importExternalDocument(request, actorId, actorRole);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @GetMapping("/repo/{repoId}/canonical")
+    @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
+    @Operation(summary = "Lấy tài liệu liên kết chính thức duy nhất của Repository")
+    public ResponseEntity<Map<String, Object>> getCanonicalByRepo(@PathVariable Long repoId) {
+        var canonical = documentServicePort.getCanonicalDocumentForRepo(repoId);
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("linked", canonical.isPresent());
+        body.put("document", canonical.orElse(null));
+        return ResponseEntity.ok(body);
+    }
+
+    @PostMapping("/{docId}/sync-external")
+    @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
+    @Operation(summary = "Đồng bộ lại nội dung từ Google Docs hoặc Confluence vào chính tài liệu đã liên kết")
+    public ResponseEntity<DocumentResponse> syncLinkedExternal(
+            @PathVariable Long docId,
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal userPrincipal) {
+
+        Long actorId = userPrincipal != null ? userPrincipal.getUserId() : null;
+        String actorRole = extractRole(userPrincipal);
+        String apiToken = body != null ? body.get("apiToken") : null;
+        return ResponseEntity.ok(documentServicePort.syncLinkedExternalDocument(docId, apiToken, actorId, actorRole));
     }
 
     @PutMapping("/{docId}")
@@ -322,7 +347,7 @@ public class DocumentController {
 
     @DeleteMapping("/{docId}")
     @PreAuthorize("hasAnyRole('DEVELOPER','MANAGER','TECH_LEAD','ADMIN')")
-    @Operation(summary = "Xóa tài liệu", description = "Xóa tài liệu cùng toàn bộ lịch sử các phiên bản liên quan và ghi nhận audit log. Chặn xóa tài liệu đã PUBLISHED.")
+    @Operation(summary = "Xóa tài liệu", description = "Xóa tài liệu cùng các dữ liệu liên kết và ghi nhận audit log. Tài liệu đã PUBLISHED chỉ cho phép ADMIN hoặc MANAGER xóa.")
     public ResponseEntity<Map<String, Object>> deleteDocument(
             @PathVariable Long docId,
             @AuthenticationPrincipal UserPrincipal userPrincipal) {

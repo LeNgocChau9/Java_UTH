@@ -183,8 +183,11 @@ export default function PublicDocsPage() {
           setLinks([]);
         }
       }
-    } catch {
-      setError("Không thể xóa tài liệu này. Vui lòng thử lại.");
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        "Không thể xóa tài liệu này. Vui lòng thử lại.";
+      setError(msg);
     } finally {
       setDeleting(false);
     }

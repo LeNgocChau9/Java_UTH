@@ -1037,12 +1037,12 @@ export default function LivingDocsYouMindLandingPage() {
             <ul className="space-y-2 font-semibold">
               <li>
                 <Link href="/hang-doi-xem-xet" className="hover:text-[#E8523B]">
-                  Hàng đợi Thẩm định (Staff)
+                  Hàng đợi Thẩm định
                 </Link>
               </li>
               <li>
                 <Link href="/trung-tam-phe-duyet" className="hover:text-[#E8523B]">
-                  Trung tâm Phê duyệt (Manager)
+                  Trung tâm Phê duyệt
                 </Link>
               </li>
               <li>

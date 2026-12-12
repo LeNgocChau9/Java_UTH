@@ -375,7 +375,7 @@ export default function ChangelogTimelinePage() {
               {/* Dropdown Vai trò tác giả */}
               <div>
                 <label className="block text-xs font-semibold text-[#17231c] mb-1.5">
-                  Vai trò tác giả (Actor Role)
+                  Vai trò tác giả
                 </label>
                 <div className="relative">
                   <select
@@ -398,7 +398,7 @@ export default function ChangelogTimelinePage() {
               {/* Dropdown Kho lưu trữ */}
               <div>
                 <label className="block text-xs font-semibold text-[#17231c] mb-1.5">
-                  Kho lưu trữ (Repository)
+                  Kho lưu trữ
                 </label>
                 <div className="relative">
                   <select
@@ -422,7 +422,7 @@ export default function ChangelogTimelinePage() {
               {/* Từ ngày */}
               <div>
                 <label className="block text-xs font-semibold text-[#17231c] mb-1.5">
-                  Từ ngày (From Date)
+                  Từ ngày
                 </label>
                 <div className="relative">
                   <input
@@ -440,7 +440,7 @@ export default function ChangelogTimelinePage() {
               {/* Đến ngày */}
               <div>
                 <label className="block text-xs font-semibold text-[#17231c] mb-1.5">
-                  Đến ngày (To Date)
+                  Đến ngày
                 </label>
                 <div className="relative">
                   <input

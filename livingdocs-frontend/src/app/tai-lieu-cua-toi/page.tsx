@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { useSession } from "@/hooks/useSession";
+import { RepoDocGatePanel } from "@/components/shared/RepoDocGatePanel";
 import { documentService, downloadMarkdownFile, saveBlob } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
 import { templateService, type DocTemplateDto } from "@/services/templateService";
@@ -200,9 +201,9 @@ function DocumentListPageContent() {
   const [uploadTargetPath, setUploadTargetPath] = useState("");
   const [uploading, setUploading] = useState(false);
 
-  // Modal 2: Kết nối MCP riêng (Google Docs, Confluence, Notion, GitHub Raw, Jira)
+  // Modal 2: Liên kết nguồn ngoài chuẩn (chỉ giữ Google Docs & Confluence)
   const [showMcpModal, setShowMcpModal] = useState(false);
-  const [mcpPlatform, setMcpPlatform] = useState<"GOOGLE_DOCS" | "CONFLUENCE" | "NOTION" | "GITHUB_RAW" | "JIRA">("GOOGLE_DOCS");
+  const [mcpPlatform, setMcpPlatform] = useState<"GOOGLE_DOCS" | "CONFLUENCE">("GOOGLE_DOCS");
   const [mcpRepoId, setMcpRepoId] = useState<string>("");
   const [mcpTitle, setMcpTitle] = useState("");
   const [mcpTargetPath, setMcpTargetPath] = useState("");
@@ -818,7 +819,7 @@ function DocumentListPageContent() {
           }}
         >
           <span>
-            🛡️ <strong>Chế độ Thẩm định & Tra cứu (STAFF Read-only & Triage):</strong> Bạn có quyền xem toàn bộ tài liệu, kiểm tra toàn vẹn chuỗi băm SHA-256 và đối chiếu lịch sử phiên bản.
+            🛡️ <strong>Chế độ Thẩm định &amp; Tra cứu:</strong> Bạn có quyền xem toàn bộ tài liệu, kiểm tra toàn vẹn chuỗi băm SHA-256 và đối chiếu lịch sử phiên bản.
           </span>
           <Link href="/hang-doi-xem-xet" className="ld-btn ld-btn-primary ld-btn-sm">
             <span>Mở Hàng đợi xem xét</span>
@@ -884,7 +885,7 @@ function DocumentListPageContent() {
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Folder size={16} style={{ color: "var(--color-accent)" }} />
             <span style={{ fontSize: 13, fontWeight: 600, color: "var(--color-text-primary)" }}>
-              BỘ SƯU TẬP (DOC COLLECTIONS)
+              BỘ SƯU TẬP
             </span>
             <span
               style={{
@@ -1399,7 +1400,7 @@ function DocumentListPageContent() {
                 style={{ padding: "6px 10px", fontSize: 12, width: "100%", height: 34 }}
                 title="Lọc theo loại mẫu tài liệu"
               >
-                <option value="ALL">Tất cả mẫu tài liệu (Templates)</option>
+                <option value="ALL">Tất cả mẫu tài liệu</option>
                 <option value="NONE">Tự do (Không dùng template)</option>
                 {templates.map((t) => (
                   <option key={t.id} value={String(t.id)}>
@@ -1498,35 +1499,40 @@ function DocumentListPageContent() {
             <p style={{ color: "var(--color-text-secondary)", fontSize: 13 }}>Đang tải danh sách tài liệu...</p>
           </div>
         ) : filteredDocs.length === 0 ? (
-          <div
-            className="ld-card"
-            style={{
-              textAlign: "center",
-              padding: "60px 20px",
-              color: "var(--color-text-secondary)",
-            }}
-          >
-            <FileText size={48} style={{ color: "var(--color-text-disabled)", margin: "0 auto 16px" }} />
-            <h3 style={{ fontSize: 16, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: 6 }}>
-              Không tìm thấy tài liệu phù hợp
-            </h3>
-            <p style={{ fontSize: 13, maxWidth: 420, margin: "0 auto 18px" }}>
-              {selectedCollectionId !== null
-                ? "Bộ sưu tập này hiện chưa có tài liệu nào. Bạn có thể bấm nút dưới để soạn tài liệu mới."
-                : "Không có tài liệu nào khớp với điều kiện tìm kiếm và bộ lọc hiện tại."}
-            </p>
-            <Link
-              href={
-                selectedCollectionId !== null
-                  ? `/tai-lieu-cua-toi/editor?collectionId=${selectedCollectionId}`
-                  : "/tai-lieu-cua-toi/editor"
-              }
-              className="ld-btn ld-btn-primary"
+          selectedRepoId !== "ALL" && !documents.some((d) => String(d.repoId) === selectedRepoId) ? (
+            <RepoDocGatePanel
+              repoId={Number(selectedRepoId)}
+              repoLabel={repoMap.get(Number(selectedRepoId))}
+              compact
+              onLinked={(created) => {
+                notify("success", `Đã gắn tài liệu chính "${created.title}" cho Repository.`);
+                router.push(`/workspace?docId=${created.docId}`);
+              }}
+            />
+          ) : (
+            <div
+              className="ld-card"
+              style={{
+                textAlign: "center",
+                padding: "60px 20px",
+                color: "var(--color-text-secondary)",
+              }}
             >
-              <Plus size={15} />
-              <span>Soạn tài liệu mới</span>
-            </Link>
-          </div>
+              <FileText size={48} style={{ color: "var(--color-text-disabled)", margin: "0 auto 16px" }} />
+              <h3 style={{ fontSize: 16, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: 6 }}>
+                Không tìm thấy tài liệu phù hợp
+              </h3>
+              <p style={{ fontSize: 13, maxWidth: 420, margin: "0 auto 18px" }}>
+                {selectedCollectionId !== null
+                  ? "Bộ sưu tập này hiện chưa có tài liệu nào."
+                  : "Không có tài liệu nào khớp với điều kiện tìm kiếm và bộ lọc hiện tại."}
+              </p>
+              <Link href="/workspace" className="ld-btn ld-btn-primary">
+                <Plus size={15} />
+                <span>Mở Workspace theo Repository</span>
+              </Link>
+            </div>
+          )
         ) : (
           filteredDocs.map((doc) => {
             const statusMeta = STATUS_CONFIG[doc.status] || STATUS_CONFIG.DRAFT;
@@ -2257,9 +2263,6 @@ function DocumentListPageContent() {
               {[
                 { key: "GOOGLE_DOCS", label: "Google Docs", icon: <Globe size={14} /> },
                 { key: "CONFLUENCE", label: "Confluence", icon: <ExternalLink size={14} /> },
-                { key: "NOTION", label: "Notion", icon: <FileText size={14} /> },
-                { key: "GITHUB_RAW", label: "GitHub Raw", icon: <GitBranch size={14} /> },
-                { key: "JIRA", label: "Jira", icon: <CheckCircle2 size={14} /> },
               ].map((tab) => {
                 const active = mcpPlatform === tab.key;
                 return (
@@ -2267,13 +2270,9 @@ function DocumentListPageContent() {
                     key={tab.key}
                     type="button"
                     onClick={() => {
-                      setMcpPlatform(tab.key as "GOOGLE_DOCS" | "CONFLUENCE" | "NOTION" | "GITHUB_RAW" | "JIRA");
-                      if (!mcpTitle.trim() || mcpTitle === "Google Docs Tài liệu" || mcpTitle === "Confluence Wiki" || mcpTitle === "Notion Spec" || mcpTitle === "GitHub Raw Markdown" || mcpTitle === "Jira Đặc tả Yêu cầu") {
-                        if (tab.key === "GOOGLE_DOCS") setMcpTitle("Google Docs Tài liệu");
-                        else if (tab.key === "CONFLUENCE") setMcpTitle("Confluence Wiki");
-                        else if (tab.key === "NOTION") setMcpTitle("Notion Spec");
-                        else if (tab.key === "GITHUB_RAW") setMcpTitle("GitHub Raw Markdown");
-                        else if (tab.key === "JIRA") setMcpTitle("Jira Đặc tả Yêu cầu");
+                      setMcpPlatform(tab.key as "GOOGLE_DOCS" | "CONFLUENCE");
+                      if (!mcpTitle.trim() || mcpTitle === "Google Docs Tài liệu" || mcpTitle === "Confluence Wiki") {
+                        setMcpTitle(tab.key === "GOOGLE_DOCS" ? "Google Docs Tài liệu" : "Confluence Wiki");
                       }
                     }}
                     style={{
@@ -2322,12 +2321,15 @@ function DocumentListPageContent() {
                   className="ld-select"
                   style={{ width: "100%", padding: "8px 12px", fontSize: 13 }}
                 >
-                  <option value="">-- Chọn repository liên kết --</option>
-                  {repos.map((r) => (
-                    <option key={r.repositoryId} value={r.repositoryId}>
-                      {r.repoFullName || r.repoName}
-                    </option>
-                  ))}
+                  <option value="">-- Chọn repository chưa có tài liệu --</option>
+                  {repos.map((r) => {
+                    const alreadyLinked = documents.some((d) => d.repoId === r.repositoryId);
+                    return (
+                      <option key={r.repositoryId} value={r.repositoryId} disabled={alreadyLinked}>
+                        {r.repoFullName || r.repoName}{alreadyLinked ? " (Đã liên kết tài liệu)" : ""}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -2342,11 +2344,9 @@ function DocumentListPageContent() {
                     color: "var(--color-text-primary)",
                   }}
                 >
-                  {mcpPlatform === "GOOGLE_DOCS" && "Google Doc URL công khai hoặc Document ID"}
-                  {mcpPlatform === "CONFLUENCE" && "Confluence Page URL hoặc REST Content ID"}
-                  {mcpPlatform === "NOTION" && "Notion Page URL hoặc Page ID"}
-                  {mcpPlatform === "GITHUB_RAW" && "GitHub Blob URL hoặc Raw URL"}
-                  {mcpPlatform === "JIRA" && "Mã Jira Issue Key hoặc URL"}
+                  {mcpPlatform === "GOOGLE_DOCS"
+                    ? "Google Doc URL công khai hoặc Document ID"
+                    : "Confluence Page URL hoặc REST Content ID"}
                   <span style={{ color: "#ef4444" }}> *</span>
                 </label>
                 <input
@@ -2357,21 +2357,15 @@ function DocumentListPageContent() {
                   placeholder={
                     mcpPlatform === "GOOGLE_DOCS"
                       ? "https://docs.google.com/document/d/.../edit hoặc Doc ID"
-                      : mcpPlatform === "CONFLUENCE"
-                      ? "https://your-domain.atlassian.net/wiki/spaces/.../pages/12345"
-                      : mcpPlatform === "NOTION"
-                      ? "https://www.notion.so/workspace/Page-Title-32hexid"
-                      : mcpPlatform === "GITHUB_RAW"
-                      ? "https://github.com/owner/repo/blob/main/README.md"
-                      : "Ví dụ: PROJ-101 hoặc https://..."
+                      : "https://your-domain.atlassian.net/wiki/spaces/.../pages/12345"
                   }
                   className="ld-input"
                   style={{ width: "100%", padding: "8px 12px", fontSize: 13 }}
                 />
               </div>
 
-              {/* API Token cho Confluence / Notion Private */}
-              {(mcpPlatform === "CONFLUENCE" || mcpPlatform === "NOTION") && (
+              {/* API Token cho Confluence Private */}
+              {mcpPlatform === "CONFLUENCE" && (
                 <div style={{ marginBottom: 16 }}>
                   <label
                     style={{
@@ -2382,20 +2376,14 @@ function DocumentListPageContent() {
                       color: "var(--color-text-primary)",
                     }}
                   >
-                    {mcpPlatform === "CONFLUENCE"
-                      ? "Confluence API Token (bỏ trống nếu trang Public)"
-                      : "Notion Integration Token (bỏ trống nếu trang Public)"}
+                    Confluence API Token (bỏ trống nếu trang Public)
                   </label>
                   <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                     <input
                       type={showMcpToken ? "text" : "password"}
                       value={mcpApiToken}
                       onChange={(e) => setMcpApiToken(e.target.value)}
-                      placeholder={
-                        mcpPlatform === "CONFLUENCE"
-                          ? "email_atlassian:api_token hoặc Personal Access Token"
-                          : "secret_..."
-                      }
+                      placeholder="email_atlassian:api_token hoặc Personal Access Token"
                       className="ld-input"
                       style={{ width: "100%", padding: "8px 36px 8px 12px", fontSize: 13 }}
                     />
@@ -2598,7 +2586,7 @@ function DocumentListPageContent() {
                       marginBottom: 4,
                     }}
                   >
-                    Phân hệ nghiệp vụ (Module Tag)
+                    Phân hệ nghiệp vụ
                   </label>
                   <input
                     type="text"
@@ -2620,7 +2608,7 @@ function DocumentListPageContent() {
                     marginBottom: 4,
                   }}
                 >
-                  Chủ sở hữu phụ trách chính (Owner - Tech Lead / Developer)
+                  Chủ sở hữu phụ trách chính
                 </label>
                 <select
                   value={newColOwnerId}

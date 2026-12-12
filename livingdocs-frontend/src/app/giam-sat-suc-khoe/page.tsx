@@ -694,7 +694,7 @@ export default function GiamSatSucKhoePage() {
             <Layers size={16} style={{ color: "#0f766e" }} />
             <div>
               <h2 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
-                Hàng đợi Tác vụ ngầm &amp; Dead-Letter Queue (DLQ) Monitor
+                Hàng đợi Tác vụ ngầm &amp; Theo dõi tác vụ lỗi
               </h2>
               <p style={{ fontSize: 12, color: "#64748b", margin: "2px 0 0" }}>
                 Theo dõi các tác vụ AI_DOC_GEN, REPO_SCAN, DRIFT_ANALYZE và khôi phục job lỗi
@@ -859,7 +859,7 @@ export default function GiamSatSucKhoePage() {
                               ) : (
                                 <RotateCcw size={12} />
                               )}
-                              Thử lại (Retry)
+                              Thử lại
                             </button>
                           )}
                         </div>
@@ -1021,7 +1021,7 @@ export default function GiamSatSucKhoePage() {
                   style={{ background: "#0f766e", gap: 6, cursor: "pointer" }}
                 >
                   <RotateCcw size={13} />
-                  Thử lại (Retry)
+                  Thử lại
                 </button>
               )}
               <button

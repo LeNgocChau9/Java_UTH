@@ -150,6 +150,16 @@ public interface DocumentServicePort {
     DocumentResponse importExternalDocument(com.example.livingdocs_backend.application.dto.ImportExternalDocRequest request, Long actorId, String actorRole);
 
     /**
+     * Lấy tài liệu liên kết chính thức duy nhất của một Repository (nếu đã khởi tạo).
+     */
+    java.util.Optional<DocumentDetailResponse> getCanonicalDocumentForRepo(Long repoId);
+
+    /**
+     * Đồng bộ lại nội dung mới nhất từ Google Docs / Confluence vào chính tài liệu đã liên kết.
+     */
+    DocumentResponse syncLinkedExternalDocument(Long docId, String apiToken, Long actorId, String actorRole);
+
+    /**
      * Mở lại bản nháp: Chuyển trạng thái tài liệu từ REJECTED về DRAFT (R6).
      */
     DocumentResponse reopenDraft(Long docId, Long actorId, String actorRole);

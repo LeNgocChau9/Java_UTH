@@ -115,7 +115,7 @@ export default function DelegationPage() {
         <form onSubmit={onSubmit} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label className="text-xs font-medium text-slate-600 block mb-1">
-              Người được ủy quyền (Manager B)
+              Người được ủy quyền
             </label>
             {workspaceManagers.length > 0 ? (
               <select

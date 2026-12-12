@@ -506,7 +506,7 @@ function VersionHistoryDiffContent() {
                     {integrityResult.valid ? (
                       <>
                         <ShieldCheck size={13} style={{ color: "#16a34a" }} />
-                        <span>Chuỗi Hash Toàn vẹn (Verified)</span>
+                        <span>Chuỗi Hash Toàn vẹn</span>
                       </>
                     ) : (
                       <>
@@ -682,8 +682,8 @@ function VersionHistoryDiffContent() {
                     }}
                   >
                     {integrityResult.valid
-                      ? "✓ Chuỗi băm SHA-256 hoàn toàn hợp lệ (Anti-Tamper Passed)"
-                      : "✕ Cảnh báo: Phát hiện sai lệch chuỗi băm / Can thiệp CSDL (Anti-Tamper Failed)"}
+                      ? "✓ Chuỗi băm SHA-256 hoàn toàn hợp lệ"
+                      : "✕ Cảnh báo: Phát hiện sai lệch chuỗi băm / Can thiệp CSDL"}
                   </h4>
                   <p
                     style={{
@@ -986,7 +986,7 @@ function VersionHistoryDiffContent() {
                                   gap: 3,
                                 }}
                               >
-                                <ShieldCheck size={11} /> Toàn vẹn chuỗi Hash (Verified)
+                                <ShieldCheck size={11} /> Toàn vẹn chuỗi Hash
                               </span>
                             </div>
                           );
@@ -2007,7 +2007,7 @@ function VersionHistoryDiffContent() {
                     Khôi phục về Phiên bản v{rollbackTarget.versionNum}
                   </h3>
                   <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: "2px 0 0" }}>
-                    Bảo toàn toàn vẹn lịch sử bằng chuỗi băm bất biến (Immutable Hash Chain)
+                    Bảo toàn toàn vẹn lịch sử bằng chuỗi băm bất biến
                   </p>
                 </div>
               </div>

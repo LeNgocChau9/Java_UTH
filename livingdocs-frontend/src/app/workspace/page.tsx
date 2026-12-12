@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { RichDocEditor } from "@/components/shared/RichDocEditor";
+import { RepoDocGatePanel } from "@/components/shared/RepoDocGatePanel";
 import { documentService } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
 import type { DocCollection, DocumentDetail, DocumentStatus } from "@/types/document";
@@ -251,6 +252,9 @@ function WorkspaceContent() {
   const [collectionId, setCollectionId] = useState<number>(1);
   const [status, setStatus] = useState<DocumentStatus>("DRAFT");
   const [currentVersion, setCurrentVersion] = useState(1);
+  const [sourceType, setSourceType] = useState<string>("MANUAL");
+  const [canonicalLoading, setCanonicalLoading] = useState(false);
+  const [syncingExternal, setSyncingExternal] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
 
   // Thư mục làm việc đóng gói (Scoped Workspace Folder - VS Code Open Folder)
@@ -405,7 +409,7 @@ function WorkspaceContent() {
     fetchMeta();
   }, [docIdParam]);
 
-  // Nạp Git Tree khi đổi repo
+  // Nạp Git Tree & Tài liệu liên kết chính thức khi đổi repo
   useEffect(() => {
     if (!repoId) return;
     const fetchTree = async () => {
@@ -433,47 +437,96 @@ function WorkspaceContent() {
     fetchTree();
   }, [repoId]);
 
-  // Đồng bộ reactive docId và nạp chi tiết tài liệu khi docIdParam thay đổi
+  const applyLoadedDoc = useCallback((doc: DocumentDetail) => {
+    setDocId(doc.docId);
+    setTitle(doc.title);
+    setRepoId(doc.repoId);
+    if (doc.collectionId) setCollectionId(doc.collectionId);
+    setTargetPath(doc.targetPath || "");
+    setStatus(doc.status);
+    setCurrentVersion(doc.currentVersion);
+    setSourceType(doc.sourceType || "MANUAL");
+    setContent(doc.latestVersion?.content || "");
+    setIsDirty(false);
+  }, []);
+
+  // Đồng bộ reactive docId và tự động nạp tài liệu liên kết duy nhất của Repository
   useEffect(() => {
-    if (!docIdParam) {
-      setDocId(null);
-      setTitle("");
-      setContent("");
-      setTargetPath("");
-      setCurrentVersion(1);
-      setStatus("DRAFT");
-      setIsDirty(false);
-      setCrossCheckResult(null);
-      setSelectedTemplateId(null);
-      return;
+    let cancelled = false;
+    if (docIdParam) {
+      const parsedId = parseInt(docIdParam, 10);
+      if (!isNaN(parsedId)) {
+        setCanonicalLoading(true);
+        documentService
+          .getDocumentById(parsedId)
+          .then((doc) => {
+            if (cancelled) return;
+            applyLoadedDoc(doc);
+            if (doc.latestVersion?.content) {
+              handleRunCrossCheck(doc.latestVersion.content, doc.repoId, doc.targetPath || undefined);
+            }
+          })
+          .catch((err: any) => {
+            if (!cancelled) notify("error", "Không thể nạp tài liệu: " + (err.response?.data?.message || err.message));
+          })
+          .finally(() => {
+            if (!cancelled) setCanonicalLoading(false);
+          });
+      }
+      return () => {
+        cancelled = true;
+      };
     }
 
-    const parsedId = parseInt(docIdParam, 10);
-    if (!isNaN(parsedId)) {
-      setDocId(parsedId);
-      const fetchDoc = async () => {
-        try {
-          const doc = await documentService.getDocumentById(parsedId);
-          setTitle(doc.title);
-          setRepoId(doc.repoId);
-          if (doc.collectionId) setCollectionId(doc.collectionId);
-          setTargetPath(doc.targetPath || "");
-          setStatus(doc.status);
-          setCurrentVersion(doc.currentVersion);
-          if (doc.latestVersion?.content) {
-            setContent(doc.latestVersion.content);
-            handleRunCrossCheck(doc.latestVersion.content, doc.repoId, doc.targetPath || undefined);
-          } else {
-            setContent("");
+    if (!repoId) return;
+    setCanonicalLoading(true);
+    documentService
+      .getCanonicalDocumentByRepo(repoId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.linked && res.document) {
+          applyLoadedDoc(res.document);
+          if (res.document.latestVersion?.content) {
+            handleRunCrossCheck(res.document.latestVersion.content, res.document.repoId, res.document.targetPath || undefined);
           }
+        } else {
+          setDocId(null);
+          setTitle("");
+          setContent("");
+          setTargetPath("");
+          setCurrentVersion(1);
+          setStatus("DRAFT");
+          setSourceType("MANUAL");
           setIsDirty(false);
-        } catch (err: any) {
-          notify("error", "Không thể nạp tài liệu: " + (err.response?.data?.message || err.message));
+          setCrossCheckResult(null);
         }
-      };
-      fetchDoc();
+      })
+      .catch(() => {
+        if (!cancelled) setDocId(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCanonicalLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [docIdParam, repoId, applyLoadedDoc, notify]);
+
+  const handleSyncExternal = async () => {
+    if (!docId) return;
+    setSyncingExternal(true);
+    try {
+      const updated = await documentService.syncExternalDocument(docId);
+      const detail = await documentService.getDocumentById(updated.docId);
+      applyLoadedDoc(detail);
+      notify("success", `Đã đồng bộ bản mới nhất từ ${sourceType === "CONFLUENCE" ? "Confluence" : "Google Docs"} (v${updated.currentVersion}).`);
+    } catch (err: any) {
+      notify("error", err.response?.data?.message || "Không thể đồng bộ lại từ nguồn ngoài.");
+    } finally {
+      setSyncingExternal(false);
     }
-  }, [docIdParam, notify]);
+  };
 
   // Quét đối chiếu 2 chiều (Cross-Check với Template & Mã nguồn)
   const handleRunCrossCheck = async (
@@ -775,7 +828,7 @@ function WorkspaceContent() {
                 cursor: "pointer",
                 fontWeight: 600,
               }}
-              title={isScoped ? "Bỏ giới hạn thư mục này" : "Đặt làm Thư mục làm việc (Open Folder)"}
+              title={isScoped ? "Bỏ giới hạn thư mục này" : "Đặt làm Thư mục làm việc"}
             >
               {isScoped ? "Scoped ✓" : "Scope"}
             </button>
@@ -852,8 +905,12 @@ function WorkspaceContent() {
             <select
               value={repoId}
               onChange={(e) => {
-                setRepoId(Number(e.target.value));
+                const nextRepo = Number(e.target.value);
+                setRepoId(nextRepo);
                 setScopedFolder(null);
+                if (docIdParam) {
+                  router.replace("/workspace");
+                }
               }}
               style={{
                 padding: "4px 8px",
@@ -873,6 +930,26 @@ function WorkspaceContent() {
                 </option>
               ))}
             </select>
+
+            {docId && (
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: "3px 8px",
+                  borderRadius: 999,
+                  background: sourceType === "GOOGLE_DOCS" ? "#ecfdf5" : sourceType === "CONFLUENCE" ? "#f0f9ff" : "#f1f5f9",
+                  color: sourceType === "GOOGLE_DOCS" ? "#047857" : sourceType === "CONFLUENCE" ? "#0369a1" : "#334155",
+                  border: "1px solid #cbd5e1",
+                }}
+              >
+                {sourceType === "GOOGLE_DOCS"
+                  ? "Liên kết: Google Docs"
+                  : sourceType === "CONFLUENCE"
+                  ? "Liên kết: Confluence"
+                  : "Nguồn: Thủ công"}
+              </span>
+            )}
 
             {/* Scoped Folder Badge */}
             {scopedFolder && (
@@ -905,6 +982,30 @@ function WorkspaceContent() {
 
           {/* Right Action Buttons */}
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {docId && (sourceType === "GOOGLE_DOCS" || sourceType === "CONFLUENCE") && (
+              <button
+                type="button"
+                onClick={() => void handleSyncExternal()}
+                disabled={syncingExternal}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                  padding: "6px 11px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  borderRadius: 6,
+                  border: "1px solid #86efac",
+                  backgroundColor: "#f0fdf4",
+                  color: "#065f46",
+                  cursor: "pointer",
+                }}
+                title="Kéo bản mới nhất từ Google Docs / Confluence về tài liệu đã liên kết"
+              >
+                <RefreshCw size={14} className={syncingExternal ? "animate-spin" : ""} />
+                <span>{syncingExternal ? "Đang đồng bộ..." : "Đồng bộ nguồn"}</span>
+              </button>
+            )}
             {/* Nạp Word (.docx) */}
             <input
               type="file"
@@ -1087,7 +1188,7 @@ function WorkspaceContent() {
             <button
               type="button"
               onClick={handleSave}
-              disabled={isSaving}
+              disabled={isSaving || !docId}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -1099,7 +1200,8 @@ function WorkspaceContent() {
                 border: "none",
                 backgroundColor: "#2563eb",
                 color: "#ffffff",
-                cursor: "pointer",
+                cursor: !docId ? "not-allowed" : "pointer",
+                opacity: !docId ? 0.55 : 1,
                 boxShadow: "0 2px 4px rgba(37, 99, 235, 0.25)",
               }}
             >
@@ -1252,40 +1354,19 @@ function WorkspaceContent() {
                   title="Nhấn để thu gọn hoặc mở rộng danh sách tài liệu"
                 >
                   <FileText size={13} style={{ color: "#2563eb" }} />
-                  <span>Tài liệu trong Workspace ({workspaceDocs.length})</span>
+                  <span>Tài liệu của Repo ({workspaceDocs.filter((d) => d.repoId === repoId).length})</span>
                   {docsSectionCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => router.push("/workspace")}
-                  style={{
-                    border: "none",
-                    background: "#2563eb",
-                    color: "#ffffff",
-                    fontSize: 10,
-                    fontWeight: 600,
-                    padding: "2px 6px",
-                    borderRadius: 4,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 3,
-                  }}
-                  title="Tạo tài liệu mới trong Workspace"
-                >
-                  <Plus size={11} />
-                  <span>Tạo mới</span>
-                </button>
               </div>
 
               {!docsSectionCollapsed && (
                 <div style={{ flex: 1, overflowY: "auto", padding: "6px 4px" }}>
-                  {workspaceDocs.length === 0 ? (
+                  {workspaceDocs.filter((d) => d.repoId === repoId).length === 0 ? (
                     <div style={{ padding: 12, textAlign: "center", fontSize: 11, color: "#94a3b8" }}>
-                      Chưa có tài liệu nào trong Workspace
+                      Repo chưa có tài liệu liên kết
                     </div>
                   ) : (
-                    workspaceDocs.map((d) => (
+                    workspaceDocs.filter((d) => d.repoId === repoId).map((d) => (
                       <div
                         key={d.docId}
                         onClick={() => router.push(`/workspace?docId=${d.docId}`)}
@@ -1368,15 +1449,34 @@ function WorkspaceContent() {
           </button>
         )}
 
-        {/* CENTER: VISUAL WYSIWYG DOCUMENT EDITOR */}
+        {/* CENTER: VISUAL WYSIWYG DOCUMENT EDITOR OR MANDATORY GATE */}
         <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
-          <RichDocEditor
-            value={content}
-            onChange={(nextMd) => {
-              setContent(nextMd);
-              setIsDirty(true);
-            }}
-          />
+          {canonicalLoading ? (
+            <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: 13 }}>
+              <RefreshCw size={16} className="animate-spin" style={{ marginRight: 8 }} />
+              Đang kiểm tra tài liệu liên kết của Repository...
+            </div>
+          ) : !docId ? (
+            <div style={{ flex: 1, overflowY: "auto", padding: "12px 20px", background: "#f8fafc" }}>
+              <RepoDocGatePanel
+                repoId={repoId}
+                repoLabel={repos.find((r) => r.repositoryId === repoId)?.repoFullName || repos.find((r) => r.repositoryId === repoId)?.repoName}
+                onLinked={(created) => {
+                  setWorkspaceDocs((prev) => [created, ...prev.filter((d) => d.docId !== created.docId)]);
+                  notify("success", `Đã gắn tài liệu chính "${created.title}" cho Repository.`);
+                  router.replace(`/workspace?docId=${created.docId}`);
+                }}
+              />
+            </div>
+          ) : (
+            <RichDocEditor
+              value={content}
+              onChange={(nextMd) => {
+                setContent(nextMd);
+                setIsDirty(true);
+              }}
+            />
+          )}
         </div>
 
         {/* Resizer for Right Drawer */}
@@ -1528,7 +1628,7 @@ function WorkspaceContent() {
                     }}
                   >
                     <Sparkles size={13} />
-                    Mở Hộp thoại Tùy chọn (Options)
+                    Mở Hộp thoại Tùy chọn
                   </button>
                 )}
               </div>

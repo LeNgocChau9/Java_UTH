@@ -1273,7 +1273,7 @@ jobs:
                     Cơ chế Chặn Hợp nhất Pull Request khi tài liệu bị sai lệch nghiêm trọng
                   </h2>
                   <p style={{ fontSize: 12, color: "#64748b", margin: "2px 0 0 0" }}>
-                    Tích hợp với GitHub Checks API để tự động gửi trạng thái kiểm tra thất bại (Đỏ) khi có trôi dạt và chuyển xanh (Success) khi tài liệu được phê duyệt.
+                    Tích hợp với GitHub Checks API để tự động gửi trạng thái kiểm tra thất bại khi có trôi dạt và chuyển xanh khi tài liệu được phê duyệt.
                   </p>
                 </div>
               </div>
@@ -1311,7 +1311,7 @@ jobs:
               {/* Chế độ Chặn: STRICT vs WARN_ONLY */}
               <div>
                 <label style={{ fontSize: 12.5, fontWeight: 600, color: "#334155", display: "block", marginBottom: 8 }}>
-                  Chế độ Kiểm soát Hợp nhất (Merge Gate Policy)
+                  Chế độ Kiểm soát Hợp nhất
                 </label>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                   <div
@@ -1334,7 +1334,7 @@ jobs:
                         style={{ accentColor: "#dc2626" }}
                       />
                       <span style={{ fontSize: 13, fontWeight: 700, color: prBlockingMode === "STRICT" ? "#b91c1c" : "#1e293b" }}>
-                        Chặn cứng (Strict Block)
+                        Chặn cứng
                       </span>
                     </div>
                     <p style={{ fontSize: 11.5, color: "#64748b", margin: 0, paddingLeft: 22 }}>
@@ -1362,7 +1362,7 @@ jobs:
                         style={{ accentColor: "#d97706" }}
                       />
                       <span style={{ fontSize: 13, fontWeight: 700, color: prBlockingMode === "WARN_ONLY" ? "#b45309" : "#1e293b" }}>
-                        Cảnh báo nhắc nhở (Warn Only)
+                        Cảnh báo nhắc nhở
                       </span>
                     </div>
                     <p style={{ fontSize: 11.5, color: "#64748b", margin: 0, paddingLeft: 22 }}>
@@ -1383,8 +1383,8 @@ jobs:
                   value={prMinSeverity}
                   onChange={(e) => setPrMinSeverity(e.target.value as "CRITICAL" | "HIGH")}
                 >
-                  <option value="CRITICAL">Chỉ áp dụng khi sai lệch Cực kỳ nghiêm trọng (CRITICAL Severity)</option>
-                  <option value="HIGH">Áp dụng cho cả sai lệch Cao & Nghiêm trọng (HIGH & CRITICAL Severity)</option>
+                  <option value="CRITICAL">Chỉ áp dụng khi sai lệch cực kỳ nghiêm trọng</option>
+                  <option value="HIGH">Áp dụng cho cả sai lệch cao &amp; nghiêm trọng</option>
                 </select>
               </div>
 
@@ -1424,7 +1424,7 @@ jobs:
                 />
                 <div>
                   <span style={{ fontSize: 13, fontWeight: 600, color: "#1e293b" }}>
-                    Tự động chuyển Check Run sang màu xanh (Success) khi tài liệu được phê duyệt
+                    Tự động chuyển trạng thái kiểm tra sang màu xanh khi tài liệu được phê duyệt
                   </span>
                   <p style={{ fontSize: 11.5, color: "#64748b", margin: "2px 0 0 0" }}>
                     Khi Manager/Staff phê duyệt bản nháp tài liệu kỹ thuật tương ứng, hệ thống sẽ tự động gửi trạng thái hợp lệ lên GitHub để mở khóa nút Merge ngay lập tức.
@@ -1506,7 +1506,7 @@ jobs:
                 },
                 {
                   key: "driftAlertEnabled",
-                  title: "Cảnh báo Sai lệch Tài liệu & Mã nguồn (Drift / Document)",
+                  title: "Cảnh báo Sai lệch Tài liệu & Mã nguồn",
                   desc: "Nhận cảnh báo khi phân tích AST/AI phát hiện tài liệu bị lệch so với mã nguồn mới.",
                   checked: notifDriftAlert,
                   onChange: setNotifDriftAlert,
@@ -1626,7 +1626,7 @@ jobs:
                 <Webhook size={18} className="text-indigo-600" />
                 <div>
                   <h2 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
-                    Tích hợp Kênh thông báo Ngoài (Slack / Discord / Telegram / Custom Webhook)
+                    Tích hợp Kênh thông báo Ngoài (Slack / Discord / Telegram / Webhook)
                   </h2>
                 </div>
               </div>
@@ -2518,7 +2518,7 @@ jobs:
                       <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
                         <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Mẫu Module Pattern</th>
                         <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569" }}>Loại tài liệu</th>
-                        <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569", textAlign: "center" }}>Ngưỡng (Threshold)</th>
+                        <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569", textAlign: "center" }}>Ngưỡng</th>
                         <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569", textAlign: "center" }}>Tự động cập nhật</th>
                         <th style={{ padding: "10px 12px", fontWeight: 600, color: "#475569", textAlign: "right" }}>Thao tác</th>
                       </tr>
@@ -2557,7 +2557,7 @@ jobs:
                                   color: cPol.autoUpdateEnabled ? "#15803d" : "#b91c1c",
                                 }}
                               >
-                                {cPol.autoUpdateEnabled ? "Bật (Enabled)" : "Tắt (Disabled)"}
+                                {cPol.autoUpdateEnabled ? "Bật" : "Tắt"}
                               </span>
                             </td>
                             <td style={{ padding: "12px 12px", textAlign: "right" }}>
@@ -2610,7 +2610,7 @@ jobs:
 
                   <div>
                     <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                      Loại sự kiện (Event)
+                      Loại sự kiện
                     </label>
                     <select
                       className="ld-select"
@@ -2689,7 +2689,7 @@ jobs:
                         </span>
                       </div>
                       <div style={{ fontSize: 12, color: "#64748b" }}>
-                        Kích hoạt: <strong>{simResult.effectiveAction !== "SKIP" ? "CÓ (Triggered)" : "KHÔNG (Skipped)"}</strong> | Ngưỡng threshold: <strong>≥ {simResult.threshold} files</strong> (Thay đổi: <strong>{simResult.changedFilesCount}</strong>)
+                        Kích hoạt: <strong>{simResult.effectiveAction !== "SKIP" ? "CÓ" : "KHÔNG"}</strong> | Ngưỡng: <strong>≥ {simResult.threshold} files</strong> (Thay đổi: <strong>{simResult.changedFilesCount}</strong>)
                       </div>
                     </div>
                     <div style={{ fontSize: 12.5, color: "#1e293b", background: "#f8fafc", padding: "10px 12px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
@@ -3065,7 +3065,7 @@ jobs:
             <form onSubmit={handleCreateChangePolicy} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                  Mẫu Module (Module Pattern) <span style={{ color: "#ef4444" }}>*</span>
+                  Mẫu đường dẫn Module <span style={{ color: "#ef4444" }}>*</span>
                 </label>
                 <input
                   className="ld-input"
@@ -3094,7 +3094,7 @@ jobs:
 
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                  Ngưỡng số file thay đổi (Threshold)
+                  Ngưỡng số file thay đổi
                 </label>
                 <input
                   type="number"

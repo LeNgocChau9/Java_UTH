@@ -706,7 +706,7 @@ export function TemplateDetails({ templateId }: { templateId: string }) {
                         {/* Nội dung mẫu (Placeholder Content) được render Markdown trực quan */}
                         <div className="mt-4">
                           <div className="mb-2 text-[11px] font-semibold tracking-wider text-[#526158] uppercase">
-                            Nội dung khung mẫu (Template Content Preview):
+                            Nội dung khung mẫu:
                           </div>
                           {sec.contentPlaceholder ? (
                             <div className="prose prose-sm max-w-none rounded-lg border border-[#e4eae6] bg-[#fafcfb] p-4 text-[#17231c]">
@@ -1124,7 +1124,7 @@ export function TemplateDetails({ templateId }: { templateId: string }) {
                 {editingSection.index === null ? "Thêm đề mục mới vào mẫu" : "Chỉnh sửa đề mục"}
               </h3>
               <p className="mt-1 text-xs text-[#526158]">
-                Định nghĩa tiêu đề, hướng dẫn biên soạn và nội dung mẫu (Markdown) cho đề mục này.
+                Định nghĩa tiêu đề, hướng dẫn biên soạn và nội dung mẫu cho đề mục này.
               </p>
 
               <div className="mt-5 space-y-4">
@@ -1241,7 +1241,7 @@ export function TemplateDetails({ templateId }: { templateId: string }) {
 
               <div className="mt-4">
                 <label className="block text-xs font-bold text-[#17231c]">
-                  Ghi chú thay đổi (Change note)
+                  Ghi chú thay đổi
                 </label>
                 <textarea
                   rows={3}

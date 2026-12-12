@@ -42,6 +42,7 @@ import {
   Minimize2,
 } from "lucide-react";
 import { apiClient } from "@/services/apiClient";
+import { documentService } from "@/services/documentService";
 import { useSession } from "@/hooks/useSession";
 import { repoService, RepoItem } from "@/services/repoService";
 import { healthReportService } from "@/services/healthReportService";
@@ -53,6 +54,7 @@ export type ClassificationType = "SIGNATURE" | "SEMANTIC" | "REFERENCE";
 export interface DriftAlertItem {
   id: number;
   documentId?: number;
+  repositoryId?: number;
   docTitle: string;
   docPath: string;
   repo: string;
@@ -487,7 +489,7 @@ function CanhBaoSaiLechContent() {
       isOpen: true,
       type: "blocking",
       loading: true,
-      title: `Kiểm tra Chặn Merge Gate (PrMergeBlocking) - PR #${prNumber}`,
+      title: `Kiểm tra Chặn Hợp nhất - PR #${prNumber}`,
       data: null,
       repoId,
       prNumber,
@@ -565,32 +567,48 @@ function CanhBaoSaiLechContent() {
   }, [alerts, selectedAlertId, filteredAlerts]);
 
   useEffect(() => {
-    const docId = selectedAlert?.documentId;
-    if (!docId) {
-      setExternalSyncResult(null);
-      return;
-    }
     let active = true;
-    apiClient
-      .get<any>(`/api/drift-alerts/external-sync-cache/${docId}`)
-      .then((res) => {
-        if (!active) return;
-        if (res.data && res.data.documentId) {
-          setExternalSyncResult(res.data);
-        } else {
-          setExternalSyncResult(null);
+    const resolveAndLoad = async () => {
+      let docId = selectedAlert?.documentId;
+      if (!docId && selectedAlert?.repositoryId) {
+        try {
+          const canon = await documentService.getCanonicalDocumentByRepo(selectedAlert.repositoryId);
+          if (canon.linked && canon.document?.docId) {
+            docId = canon.document.docId;
+          }
+        } catch {
+          // ignore
         }
-      })
-      .catch(() => {
+      }
+      if (!docId) {
         if (active) setExternalSyncResult(null);
-      });
+        return;
+      }
+      try {
+        const res = await apiClient.get<any>(`/api/drift-alerts/external-sync-cache/${docId}`);
+        if (!active) return;
+        setExternalSyncResult(res.data && res.data.documentId ? res.data : null);
+      } catch {
+        if (active) setExternalSyncResult(null);
+      }
+    };
+    void resolveAndLoad();
     return () => {
       active = false;
     };
-  }, [selectedAlert?.documentId]);
+  }, [selectedAlert?.documentId, selectedAlert?.repositoryId]);
 
   const handleAnalyzeExternalDoc = async (forceRefresh = true) => {
-    if (!selectedAlert?.documentId) return;
+    let targetDocId = selectedAlert?.documentId;
+    if (!targetDocId && selectedAlert?.repositoryId) {
+      try {
+        const canon = await documentService.getCanonicalDocumentByRepo(selectedAlert.repositoryId);
+        if (canon.linked && canon.document?.docId) targetDocId = canon.document.docId;
+      } catch {
+        // ignore
+      }
+    }
+    if (!targetDocId || !selectedAlert) return;
     setLoadingExternalSync(true);
     try {
       const codeSnippet = [
@@ -601,7 +619,7 @@ function CanhBaoSaiLechContent() {
         .filter(Boolean)
         .join("\n");
       const res = await apiClient.post<any>("/api/drift-alerts/external-sync-analyze", {
-        documentId: selectedAlert.documentId,
+        documentId: targetDocId,
         commitSha: selectedAlert.pr?.branch || undefined,
         codeDiff: codeSnippet,
         forceRefresh,
@@ -791,6 +809,7 @@ function CanhBaoSaiLechContent() {
           return {
             id: alertId,
             documentId: item.documentId || item.docId || undefined,
+            repositoryId: item.repositoryId || item.repoId || undefined,
             docTitle: item.documentTitle
               || (realMethod
                 ? `Tài liệu phương thức ${realMethod}()`
@@ -1033,21 +1052,23 @@ function CanhBaoSaiLechContent() {
   };
 
   // Hành động 2: Chỉnh sửa (Mở trực tiếp sang trang Trình soạn thảo Editor kèm nội dung tài liệu & đề xuất)
-  const handleEdit = (alertItem: DriftAlertItem) => {
-    const targetDocId = alertItem.documentId || alertItem.id;
-    // Lưu tạm thời thông tin tài liệu cần sửa vào sessionStorage để Editor nạp mượt mà (ngay cả khi DB chưa có docId này)
-    if (typeof window !== "undefined") {
-      sessionStorage.setItem(
-        `drift_alert_draft_${alertItem.id}`,
-        JSON.stringify({
-          title: alertItem.docTitle,
-          targetPath: alertItem.docPath,
-          repo: alertItem.repo,
-          content: `# ${alertItem.docTitle}\n\n> **Trạng thái trôi dạt**: ${alertItem.classification} (${alertItem.severity.toUpperCase()})\n> **Nhánh / PR**: ${alertItem.pr?.branch || "main"} (#${alertItem.pr?.number || "N/A"})\n\n## 1. Tổng quan & Lý do cập nhật\n${alertItem.driftReason}\n\n## 2. ${alertItem.docDiff.sectionTitle}\n${alertItem.docDiff.suggestedContent}\n\n## 3. Thay đổi mã nguồn liên quan\n\`\`\`java\n${alertItem.codeDiff.newCode}\n\`\`\`\n`,
-        })
-      );
+  const handleEdit = async (alertItem: DriftAlertItem) => {
+    let targetDocId = alertItem.documentId;
+    if (!targetDocId && alertItem.repositoryId) {
+      try {
+        const canon = await documentService.getCanonicalDocumentByRepo(alertItem.repositoryId);
+        if (canon.linked && canon.document?.docId) {
+          targetDocId = canon.document.docId;
+        }
+      } catch {
+        // ignore
+      }
     }
-    router.push(`/tai-lieu-cua-toi/editor?docId=${targetDocId}&fromAlert=${alertItem.id}`);
+    if (!targetDocId) {
+      router.push("/workspace");
+      return;
+    }
+    router.push(`/workspace?docId=${targetDocId}&fromAlert=${alertItem.id}`);
   };
 
   const isAlertActionable = (status?: string) => {
@@ -1719,7 +1740,7 @@ function CanhBaoSaiLechContent() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                   <div>
                     <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#334155", marginBottom: 6 }}>
-                      1. Chọn Kho lưu trữ (Repository)
+                      1. Chọn Kho lưu trữ
                     </label>
                     <select
                       className="ld-input"
@@ -2421,7 +2442,7 @@ function CanhBaoSaiLechContent() {
                       type="button"
                       onClick={() => setFullscreenPane((p) => (p === "doc" ? null : "doc"))}
                       className="ld-btn ld-btn-secondary ld-btn-xs"
-                      title={fullscreenPane === "doc" ? "Thu nhỏ (ESC)" : "Mở toàn màn hình để dễ đối chiếu"}
+                      title={fullscreenPane === "doc" ? "Thu nhỏ" : "Mở toàn màn hình để dễ đối chiếu"}
                       style={{
                         fontSize: 11,
                         padding: "4px 10px",
@@ -2433,7 +2454,7 @@ function CanhBaoSaiLechContent() {
                       }}
                     >
                       {fullscreenPane === "doc" ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                      {fullscreenPane === "doc" ? "Thu nhỏ (ESC)" : "Toàn màn hình"}
+                      {fullscreenPane === "doc" ? "Thu nhỏ" : "Toàn màn hình"}
                     </button>
                   </div>
                 </div>
@@ -2567,7 +2588,7 @@ function CanhBaoSaiLechContent() {
                           )}
                         </button>
                       )}
-                      {selectedAlert.documentId && (
+                      {(selectedAlert.documentId || selectedAlert.repositoryId) && (
                         <button
                           type="button"
                           disabled={loadingExternalSync}
@@ -2989,7 +3010,7 @@ function CanhBaoSaiLechContent() {
                       type="button"
                       onClick={() => setFullscreenPane((p) => (p === "code" ? null : "code"))}
                       className="ld-btn ld-btn-secondary ld-btn-xs"
-                      title={fullscreenPane === "code" ? "Thu nhỏ (ESC)" : "Mở toàn màn hình để dễ đối chiếu"}
+                      title={fullscreenPane === "code" ? "Thu nhỏ" : "Mở toàn màn hình để dễ đối chiếu"}
                       style={{
                         fontSize: 11,
                         padding: "4px 10px",
@@ -3001,7 +3022,7 @@ function CanhBaoSaiLechContent() {
                       }}
                     >
                       {fullscreenPane === "code" ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                      {fullscreenPane === "code" ? "Thu nhỏ (ESC)" : "Toàn màn hình"}
+                      {fullscreenPane === "code" ? "Thu nhỏ" : "Toàn màn hình"}
                     </button>
                   </div>
                 </div>
@@ -3649,7 +3670,7 @@ function CanhBaoSaiLechContent() {
                             color: prModalState.data?.canMerge || prModalState.data?.decision === "ALLOWED" ? "#065f46" : "#991b1b",
                           }}
                         >
-                          Kết luận Gate: {prModalState.data?.canMerge || prModalState.data?.decision === "ALLOWED" ? "CHO PHÉP MERGE (ALLOWED)" : "CHẶN MERGE (BLOCKED)"}
+                          Kết luận: {prModalState.data?.canMerge || prModalState.data?.decision === "ALLOWED" ? "CHO PHÉP HỢP NHẤT" : "CHẶN HỢP NHẤT"}
                         </div>
                         <div style={{ fontSize: 13, color: "#475569", marginTop: 2 }}>
                           {prModalState.data?.reason || prModalState.data?.message || "Đã kiểm tra chất lượng tài liệu so với mã nguồn."}

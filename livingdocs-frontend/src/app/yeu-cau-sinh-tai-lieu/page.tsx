@@ -31,8 +31,11 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { apiClient } from "@/services/apiClient";
+import { documentService } from "@/services/documentService";
 import { jobService, type JobSseProgressEvent } from "@/services/jobService";
 import { repoService, type RepoItem } from "@/services/repoService";
+import { RepoDocGatePanel } from "@/components/shared/RepoDocGatePanel";
+import type { DocumentDetail } from "@/types/document";
 
 interface DocTemplateOption {
   id: number;
@@ -170,7 +173,7 @@ const STANDARD_TEMPLATES: {
     name: "ADR Kiến trúc",
     type: "ARCHITECTURE_ADR",
     badge: "Kiến trúc",
-    description: "Bản ghi quyết định kiến trúc (Architecture Decision Record), bối cảnh kỹ thuật và hệ quả.",
+    description: "Bản ghi quyết định kiến trúc, bối cảnh kỹ thuật và hệ quả.",
     recommendedScope: "REPOSITORY",
     icon: Layers,
   },
@@ -205,6 +208,8 @@ function YeuCauSinhContent() {
   const [repositories, setRepositories] = useState<RepoItem[]>([]);
   const [templates, setTemplates] = useState<DocTemplateOption[]>([]);
   const [codeEntities, setCodeEntities] = useState<CodeEntityOption[]>([]);
+  const [canonicalDoc, setCanonicalDoc] = useState<DocumentDetail | null>(null);
+  const [loadingCanonical, setLoadingCanonical] = useState(false);
   const [loadingRepositories, setLoadingRepositories] = useState(true);
   const [loadingEntities, setLoadingEntities] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -221,6 +226,32 @@ function YeuCauSinhContent() {
   const [generatedDoc, setGeneratedDoc] = useState<GeneratedDocResult | null>(null);
   const [reviewComment, setReviewComment] = useState("");
   const [previewTab, setPreviewTab] = useState<"rendered" | "raw">("rendered");
+
+  // Kiểm tra tài liệu liên kết chính thức duy nhất của repo đang chọn
+  useEffect(() => {
+    const numId = Number(repo);
+    if (!repo || !Number.isFinite(numId) || numId <= 0) {
+      setCanonicalDoc(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingCanonical(true);
+    documentService
+      .getCanonicalDocumentByRepo(numId)
+      .then((res) => {
+        if (cancelled) return;
+        setCanonicalDoc(res.linked && res.document ? res.document : null);
+      })
+      .catch(() => {
+        if (!cancelled) setCanonicalDoc(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCanonical(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repo]);
 
   // Đồng bộ lại khi query params thay đổi
   useEffect(() => {
@@ -714,7 +745,7 @@ function YeuCauSinhContent() {
 
     try {
       await apiClient.post(`/api/documents/${generatedDoc.docId}/submit-review`, {
-        comment: reviewComment.trim() || "Developer gửi yêu cầu kiểm duyệt tài liệu (Level 1)",
+        comment: reviewComment.trim() || "Developer gửi yêu cầu kiểm duyệt tài liệu",
       });
       setStep("done");
     } catch (caught) {
@@ -790,7 +821,7 @@ function YeuCauSinhContent() {
                   <div>
                     <label style={{ fontSize: 12.5, fontWeight: 600, color: "#334155", display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
                       <FolderGit2 size={14} className="text-emerald-600" />
-                      Kho lưu trữ (Repository) *
+                      Kho lưu trữ *
                     </label>
                     <select
                       className="ld-select"
@@ -814,7 +845,7 @@ function YeuCauSinhContent() {
                   <div>
                     <label style={{ fontSize: 12.5, fontWeight: 600, color: "#334155", display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
                       <GitBranch size={14} className="text-emerald-600" />
-                      Nhánh mã nguồn (Branch) *
+                      Nhánh mã nguồn *
                     </label>
                     <div style={{ position: "relative" }}>
                       <GitBranch
@@ -841,12 +872,57 @@ function YeuCauSinhContent() {
                   </div>
                 </div>
 
+                {/* Kiểm tra cổng 1-Repo-1-Tài-liệu */}
+                {repo && !loadingCanonical && (
+                  !canonicalDoc ? (
+                    <RepoDocGatePanel
+                      repoId={Number(repo)}
+                      repoLabel={repositories.find((r) => String(r.repositoryId) === String(repo))?.repoFullName}
+                      compact
+                      onLinked={async (created) => {
+                        try {
+                          const detail = await documentService.getDocumentById(created.docId);
+                          setCanonicalDoc(detail);
+                        } catch {
+                          setCanonicalDoc(null);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        padding: "10px 14px",
+                        borderRadius: 8,
+                        background: "#ecfdf5",
+                        border: "1px solid #a7f3d0",
+                        color: "#065f46",
+                        fontSize: 12.5,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span>
+                        Đang gắn tài liệu chính: <strong>{canonicalDoc.title}</strong> (v{canonicalDoc.currentVersion}). AI sẽ cập nhật trực tiếp lên tài liệu này.
+                      </span>
+                      <Link
+                        href={`/workspace?docId=${canonicalDoc.docId}`}
+                        style={{ fontWeight: 700, color: "#047857", textDecoration: "underline", fontSize: 12 }}
+                      >
+                        Mở trên Workspace
+                      </Link>
+                    </div>
+                  )
+                )}
+
                 {/* 2. Chọn Phạm vi sinh tài liệu (3 Scopes) */}
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                     <label style={{ fontSize: 12.5, fontWeight: 600, color: "#334155", display: "flex", alignItems: "center", gap: 6 }}>
                       <Boxes size={14} className="text-emerald-600" />
-                      Phạm vi sinh tài liệu (Scope) *
+                      Phạm vi sinh tài liệu *
                     </label>
                     <span style={{ fontSize: 11, color: "#64748b" }}>
                       Chọn mức độ bao phủ tài liệu mong muốn
@@ -988,7 +1064,7 @@ function YeuCauSinhContent() {
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                     <label style={{ fontSize: 12.5, fontWeight: 600, color: "#334155", display: "flex", alignItems: "center", gap: 6 }}>
                       <FileText size={14} className="text-emerald-600" />
-                      Chọn Mẫu tài liệu kỹ thuật (Document Template) *
+                      Chọn Mẫu tài liệu kỹ thuật *
                     </label>
                     <span style={{ fontSize: 11, color: "#64748b" }}>
                       Chuẩn hóa theo format Technical Writing
@@ -1205,16 +1281,24 @@ function YeuCauSinhContent() {
                       alignItems: "center",
                       gap: 8,
                     }}
-                    disabled={step === "generating" || loadingRepositories || repositories.length === 0}
+                    disabled={
+                      step === "generating" ||
+                      loadingRepositories ||
+                      loadingCanonical ||
+                      repositories.length === 0 ||
+                      !canonicalDoc
+                    }
                     aria-busy={step === "generating"}
                   >
                     {step === "generating" ? (
                       <>
                         <Loader2 size={16} className="animate-spin" />
-                        Đang phân tích & sinh tài liệu...
+                        Đang phân tích &amp; cập nhật tài liệu...
                       </>
+                    ) : !canonicalDoc && !loadingCanonical ? (
+                      "Vui lòng khởi tạo tài liệu gốc trước"
                     ) : (
-                      "Generate"
+                      "Cập nhật tài liệu bằng AI"
                     )}
                   </button>
 
@@ -1527,7 +1611,7 @@ function YeuCauSinhContent() {
                 <div style={{ marginTop: 22 }}>
                   <h4 style={{ fontSize: 13, fontWeight: 700, color: "#0f766e", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
                     <ShieldCheck size={16} />
-                    Bằng chứng xác thực cấu trúc mã nguồn (AST Source Evidence)
+                    Bằng chứng xác thực cấu trúc mã nguồn AST
                   </h4>
 
                   <div style={{ overflowX: "auto", border: "1px solid #dfe7e4", borderRadius: 8 }}>

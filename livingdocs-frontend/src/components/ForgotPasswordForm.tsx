@@ -44,7 +44,7 @@ export function ForgotPasswordForm() {
         <div className="mx-auto mb-5 grid size-12 place-items-center rounded-[6px] border border-emerald-200 bg-emerald-50 text-emerald-600">
           <MailCheck size={22} strokeWidth={1.75} />
         </div>
-        <h2 className="text-lg font-bold text-slate-900">Đã gửi yêu cầu đến Quản trị viên (Admin)</h2>
+        <h2 className="text-lg font-bold text-slate-900">Đã gửi yêu cầu đến Quản trị viên</h2>
         <p className="mx-auto mt-2 max-w-sm text-xs leading-relaxed text-slate-500">
           Yêu cầu cấp lại mật khẩu cho tài khoản{" "}
           <span className="font-semibold text-slate-900">{email.trim()}</span> đã được chuyển đến tài khoản Admin. Quản trị viên sẽ phê duyệt và cấp lại mật khẩu mới cho bạn.

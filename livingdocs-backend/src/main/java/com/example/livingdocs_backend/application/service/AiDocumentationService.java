@@ -2,6 +2,11 @@ package com.example.livingdocs_backend.application.service;
 
 import com.example.livingdocs_backend.application.dto.CreateDocumentRequest;
 import com.example.livingdocs_backend.application.dto.DocumentResponse;
+import com.example.livingdocs_backend.application.dto.UpdateDocumentRequest;
+import com.example.livingdocs_backend.domain.model.Document;
+import com.example.livingdocs_backend.domain.repository.DocumentRepositoryPort;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import com.example.livingdocs_backend.application.dto.ai.AiDocGenerateRequestDto;
 import com.example.livingdocs_backend.application.dto.ai.AiDocGenerateResponseDto;
 import com.example.livingdocs_backend.application.dto.github.GitHubFileDto;
@@ -73,6 +78,9 @@ public class AiDocumentationService implements AiDocumentationServicePort {
 
     @Autowired(required = false)
     private TenantAccessService tenantAccessService;
+
+    @Autowired(required = false)
+    private DocumentRepositoryPort documentRepositoryPort;
 
     public AiDocumentationService(
             @Value("${ai.engine.url:http://localhost:8000}") String aiEngineUrl
@@ -154,6 +162,19 @@ public class AiDocumentationService implements AiDocumentationServicePort {
             repoId = repoEntity.getRepositoryId();
         }
 
+        boolean shouldSave = request.save_document() == null || Boolean.TRUE.equals(request.save_document());
+        Document canonicalDoc = null;
+        if (shouldSave && repoId != null && documentRepositoryPort != null) {
+            List<Document> existingDocs = documentRepositoryPort.findByRepoId(repoId);
+            if (existingDocs == null || existingDocs.isEmpty()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Kho lưu trữ chưa được khởi tạo tài liệu gốc. Vui lòng Tự nhập thủ công hoặc Liên kết Google Docs / Confluence trước khi dùng AI."
+                );
+            }
+            canonicalDoc = existingDocs.get(0);
+        }
+
         String branch = StringUtils.hasText(request.branch())
                 ? request.branch().trim()
                 : (repoEntity != null && StringUtils.hasText(repoEntity.getDefaultBranch()) ? repoEntity.getDefaultBranch() : "main");
@@ -182,24 +203,33 @@ public class AiDocumentationService implements AiDocumentationServicePort {
             generatedMarkdown = generatedMarkdown + "\n\n---\n> **Ghi chú nghiệp vụ bổ sung:** " + request.note().trim() + "\n";
         }
 
-        boolean shouldSave = request.save_document() == null || Boolean.TRUE.equals(request.save_document());
         DocumentResponse createdDoc = null;
         int linkedCount = 0;
 
         if (shouldSave && documentServicePort != null && repoId != null) {
-            CreateDocumentRequest createReq = CreateDocumentRequest.builder()
-                    .repoId(repoId)
-                    .title(context.documentTitle)
-                    .targetPath(context.documentTargetPath)
-                    .content(generatedMarkdown)
-                    .actorRole(StringUtils.hasText(actorRole) ? actorRole : "AI")
-                    .triggerType("AI_GENERATION_" + resolvedScope)
-                    .templateId(templateId)
-                    .build();
+            String effectiveRole = StringUtils.hasText(actorRole) ? actorRole : "AI";
+            if (canonicalDoc != null) {
+                UpdateDocumentRequest updateReq = UpdateDocumentRequest.builder()
+                        .content(generatedMarkdown)
+                        .actorRole(effectiveRole)
+                        .triggerType("AI_GENERATION_" + resolvedScope)
+                        .build();
+                createdDoc = documentServicePort.updateDocument(canonicalDoc.getDocId(), updateReq, actorId, effectiveRole);
+            } else {
+                CreateDocumentRequest createReq = CreateDocumentRequest.builder()
+                        .repoId(repoId)
+                        .title(context.documentTitle)
+                        .targetPath(context.documentTargetPath)
+                        .content(generatedMarkdown)
+                        .actorRole(effectiveRole)
+                        .triggerType("AI_GENERATION_" + resolvedScope)
+                        .templateId(templateId)
+                        .build();
 
-            createdDoc = documentServicePort.createDocument(createReq, actorId, StringUtils.hasText(actorRole) ? actorRole : "AI");
+                createdDoc = documentServicePort.createDocument(createReq, actorId, effectiveRole);
+            }
 
-            // Lưu liên kết giữa tài liệu vừa tạo và các thực thể code vào bảng doc_code_links
+            // Lưu liên kết giữa tài liệu vừa cập nhật và các thực thể code vào bảng doc_code_links
             if (createdDoc != null && createdDoc.getDocId() != null) {
                 linkedCount = saveDocCodeLinks(createdDoc.getDocId(), context, resolvedScope);
             }

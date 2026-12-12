@@ -134,7 +134,7 @@ function FormalPrintReportContent({
       {/* 2. Mục I: Tóm tắt sức khỏe & 4 chỉ số cốt lõi */}
       <div>
         <h2 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wider mb-2.5 flex items-center gap-2">
-          <span>I. TỔNG QUAN CHỈ SỐ SỨC KHỎE CỐT LÕI (CORE HEALTH METRICS)</span>
+          <span>I. TỔNG QUAN CHỈ SỐ SỨC KHỎE CỐT LÕI</span>
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {/* Card 1: Bao phủ */}
@@ -222,7 +222,7 @@ function FormalPrintReportContent({
           </thead>
           <tbody>
             <tr>
-              <td className="p-2 border border-slate-300 font-medium">Tỷ lệ bao phủ mã nguồn (Code Coverage)</td>
+              <td className="p-2 border border-slate-300 font-medium">Tỷ lệ bao phủ mã nguồn</td>
               <td className="p-2 border border-slate-300 text-center font-bold text-emerald-700">
                 {report ? `${report.coveragePercent.toFixed(2)}%` : "0.00%"}
               </td>
@@ -236,7 +236,7 @@ function FormalPrintReportContent({
               </td>
             </tr>
             <tr className="bg-slate-50/50">
-              <td className="p-2 border border-slate-300 font-medium">Tỷ lệ độ mới theo Commit (Freshness Rate)</td>
+              <td className="p-2 border border-slate-300 font-medium">Tỷ lệ độ mới theo Commit</td>
               <td className="p-2 border border-slate-300 text-center font-bold text-amber-700">
                 {report ? `${report.freshnessPercent.toFixed(2)}%` : "0.00%"}
               </td>
@@ -250,7 +250,7 @@ function FormalPrintReportContent({
               </td>
             </tr>
             <tr>
-              <td className="p-2 border border-slate-300 font-medium">Điểm kiểm soát sai lệch trôi dạt (Drift Control)</td>
+              <td className="p-2 border border-slate-300 font-medium">Điểm kiểm soát sai lệch trôi dạt</td>
               <td className="p-2 border border-slate-300 text-center font-bold text-indigo-700">
                 {report?.compliance?.driftControlScore !== undefined ? `${report.compliance.driftControlScore.toFixed(1)}/100` : "100.0/100"}
               </td>
@@ -264,7 +264,7 @@ function FormalPrintReportContent({
               </td>
             </tr>
             <tr className="bg-slate-50/50">
-              <td className="p-2 border border-slate-300 font-medium">Tổng thực thể mã nguồn phân tích (AST Tree)</td>
+              <td className="p-2 border border-slate-300 font-medium">Tổng thực thể mã nguồn phân tích AST</td>
               <td className="p-2 border border-slate-300 text-center font-bold">
                 {report?.totalScannedEntities ?? 0} thực thể
               </td>
@@ -301,7 +301,7 @@ function FormalPrintReportContent({
       {/* 5. Mục IV: Phân loại cảnh báo sai lệch trôi dạt */}
       <div className="print-break-inside-avoid">
         <h2 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wider mb-2">
-          IV. PHÂN LOẠI CHI TIẾT CẢNH BÁO TRÔI DẠT TÀI LIỆU (DRIFT ALERTS)
+          IV. PHÂN LOẠI CHI TIẾT CẢNH BÁO TRÔI DẠT TÀI LIỆU
         </h2>
         <table className="w-full text-xs text-left border-collapse border border-slate-300">
           <thead>
@@ -356,12 +356,12 @@ function FormalPrintReportContent({
       {gaps?.packages && gaps.packages.length > 0 && (
         <div className="print-break-inside-avoid">
           <h2 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wider mb-2">
-            V. DANH SÁCH KHOẢNG TRỐNG TÀI LIỆU CẦN BỔ SUNG (COVERAGE GAPS)
+            V. DANH SÁCH KHOẢNG TRỐNG TÀI LIỆU CẦN BỔ SUNG
           </h2>
           <table className="w-full text-xs text-left border-collapse border border-slate-300">
             <thead>
               <tr className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
-                <th className="p-2 border border-slate-300">Gói thư mục (Package)</th>
+                <th className="p-2 border border-slate-300">Gói thư mục</th>
                 <th className="p-2 border border-slate-300 text-center">Số phần tử thiếu</th>
                 <th className="p-2 border border-slate-300">Các lớp/phương thức cần viết tài liệu</th>
               </tr>
@@ -874,7 +874,7 @@ export default function QualityDashboardPage() {
                 </div>
               </div>
               <p className="text-[11px] text-slate-500">
-                Chặn PR: <strong className="text-emerald-700">KÍCH HOẠT (Enforced)</strong> • 0 Phantom Symbols lọt lưới
+                Chặn PR: <strong className="text-emerald-700">ĐANG KÍCH HOẠT</strong> • 0 ký hiệu ảo giác lọt lưới
               </p>
             </div>
           </div>
@@ -897,7 +897,7 @@ export default function QualityDashboardPage() {
                 }`}
             >
               <Activity className="w-4 h-4" />
-              Tổng quan Sức khỏe (Health Overview)
+              Tổng quan Sức khỏe
             </button>
 
             <button
@@ -908,7 +908,7 @@ export default function QualityDashboardPage() {
                 }`}
             >
               <Boxes className="w-4 h-4" />
-              Khoảng trống tài liệu (Coverage Gaps)
+              Khoảng trống tài liệu
               {(coverageGaps?.totalMissing ?? 0) > 0 && (
                 <span className="ml-1.5 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-rose-100 text-rose-700 border border-rose-200">
                   {coverageGaps?.totalMissing}
@@ -980,7 +980,7 @@ export default function QualityDashboardPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/70">
-                      <span className="text-xs text-slate-500 font-medium">Lớp (Classes) còn thiếu</span>
+                      <span className="text-xs text-slate-500 font-medium">Số lớp còn thiếu</span>
                       <p className="text-2xl font-black text-slate-800 mt-1">
                         {healthReport.missingDocEntities.missingClasses}
                       </p>
@@ -1132,7 +1132,7 @@ export default function QualityDashboardPage() {
                     title="Nhóm theo Gói mã nguồn và Lớp"
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    <span>Theo Gói (Package)</span>
+                    <span>Theo Gói thư mục</span>
                   </button>
                   <button
                     onClick={() => setViewMode("table")}
@@ -1320,7 +1320,7 @@ export default function QualityDashboardPage() {
                         Tuyệt vời! Không phát hiện khoảng trống tài liệu
                       </h4>
                       <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                        Mọi thực thể mã nguồn (Classes & Methods) đều đã được liên kết với tài liệu kỹ thuật trong doc_code_links.
+                        Mọi thực thể mã nguồn đều đã được liên kết với tài liệu kỹ thuật trong doc_code_links.
                       </p>
                     </div>
                   )}
@@ -1336,8 +1336,8 @@ export default function QualityDashboardPage() {
                         <tr>
                           <th className="px-4 py-3">Loại</th>
                           <th className="px-4 py-3">Tên thực thể & Chữ ký</th>
-                          <th className="px-4 py-3">Gói mã nguồn (Package)</th>
-                          <th className="px-4 py-3">Đường dẫn tệp (File path)</th>
+                          <th className="px-4 py-3">Gói mã nguồn</th>
+                          <th className="px-4 py-3">Đường dẫn tệp</th>
                           <th className="px-4 py-3">Dòng</th>
                           <th className="px-4 py-3">Trạng thái</th>
                           <th className="px-4 py-3 text-right">Thao tác</th>
@@ -1445,7 +1445,7 @@ export default function QualityDashboardPage() {
                     </div>
                     <div>
                       <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-                        Bộ Thẩm Định Chất Lượng &amp; Cổng Chống Ảo Giác AI (Anti-Hallucination Gate)
+                        Bộ Thẩm Định Chất Lượng &amp; Cổng Chống Ảo Giác AI
                       </h2>
                       <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
                         Xóa bỏ hoàn toàn điểm tin cậy gán cứng (confidence_score 0.88 / 0.98). Hệ thống sử dụng thuật toán đối chiếu nội dung Markdown với AST Ground Truth từ CSDL để phát hiện các ký hiệu ma (Phantom Symbols) và kích hoạt điều kiện chặn gộp Pull Request nếu không đạt chuẩn chất lượng.
@@ -1470,7 +1470,7 @@ export default function QualityDashboardPage() {
                       <h4 className="text-xs font-bold text-slate-900 uppercase">Entity &amp; Param Coverage</h4>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      Đối chiếu sự xuất hiện của các lớp (Classes), phương thức (Methods) và danh sách tham số (Parameters) được trích xuất tự động từ AST vào trong tài liệu.
+                      Đối chiếu sự xuất hiện của các lớp, phương thức và danh sách tham số được trích xuất tự động từ AST vào trong tài liệu.
                     </p>
                     <div className="mt-3 pt-3 border-t border-slate-200 flex justify-between text-xs text-slate-500">
                       <span>Tỷ trọng điểm:</span>
@@ -1516,17 +1516,17 @@ export default function QualityDashboardPage() {
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
                 <h3 className="text-sm font-bold text-slate-900 mb-4 flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  Quy định Ngưỡng &amp; Hành động Chặn Pull Request (PR Gate Policy)
+                  Quy định Ngưỡng &amp; Hành động Chặn Pull Request
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-bold text-emerald-800 uppercase">Điều kiện ĐẠT (PR Gate Passed)</span>
+                      <span className="text-xs font-bold text-emerald-800 uppercase">Điều kiện ĐẠT</span>
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-200 text-emerald-800">CHO PHÉP GỘP</span>
                     </div>
                     <ul className="text-xs text-emerald-900 space-y-1.5 list-disc pl-4 leading-relaxed">
-                      <li>Điểm chất lượng tổng hợp (Overall Quality Score) &ge; <strong>75.0%</strong>.</li>
-                      <li>Điểm Chống Ảo Giác AI (Anti-Hallucination Score) &ge; <strong>80.0%</strong>.</li>
+                      <li>Điểm chất lượng tổng hợp &ge; <strong>75.0%</strong>.</li>
+                      <li>Điểm Chống Ảo Giác AI &ge; <strong>80.0%</strong>.</li>
                       <li>Không có Phantom Symbols mức độ <strong>CRITICAL</strong> hoặc tên endpoint API bịa đặt.</li>
                       <li>Đầy đủ các đề mục bắt buộc theo mẫu DocTemplate đã xuất bản.</li>
                     </ul>
@@ -1534,7 +1534,7 @@ export default function QualityDashboardPage() {
 
                   <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/50">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-bold text-rose-800 uppercase">Điều kiện CHẶN (PR Gate Blocked)</span>
+                      <span className="text-xs font-bold text-rose-800 uppercase">Điều kiện CHẶN</span>
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-200 text-rose-800">CHẶN PULL REQUEST</span>
                     </div>
                     <ul className="text-xs text-rose-900 space-y-1.5 list-disc pl-4 leading-relaxed">

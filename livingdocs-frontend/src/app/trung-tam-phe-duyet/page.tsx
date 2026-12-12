@@ -245,7 +245,7 @@ export default function TrungTamPheDuyetManagerPage() {
 
     const defaultComment =
       decision === "PUBLISH"
-        ? "Tài liệu đạt chuẩn chất lượng, Manager phê duyệt xuất bản (PUBLISHED) và đẩy lên GitHub."
+        ? "Tài liệu đạt chuẩn chất lượng, Quản lý phê duyệt xuất bản và đẩy lên GitHub."
         : decision === "RETURN_STAFF"
         ? "Yêu cầu Staff rà soát và hiệu chỉnh lại."
         : "Từ chối tài liệu.";
@@ -268,11 +268,11 @@ export default function TrungTamPheDuyetManagerPage() {
       const successText = (
         decision === "PUBLISH"
           ? result.commitSha
-            ? `Đã phê duyệt (PUBLISHED) và đẩy file .md lên GitHub. Commit: ${result.commitSha}`
-            : "Đã phê duyệt xuất bản (PUBLISHED). Không đẩy file lên GitHub."
+            ? `Đã phê duyệt xuất bản và đẩy file .md lên GitHub. Commit: ${result.commitSha}`
+            : "Đã phê duyệt xuất bản. Không đẩy file lên GitHub."
           : decision === "RETURN_STAFF"
-          ? "Đã yêu cầu sửa đổi và trả tài liệu về Staff (UNDER_REVIEW_STAFF)."
-          : "Đã từ chối tài liệu (REJECTED). Tài liệu không được xuất bản."
+          ? "Đã yêu cầu sửa đổi và trả tài liệu về Nhân viên kiểm duyệt."
+          : "Đã từ chối tài liệu. Tài liệu không được xuất bản."
       ) + delegationNotice;
 
       setActionSuccessMsg(successText);
@@ -1127,7 +1127,7 @@ export default function TrungTamPheDuyetManagerPage() {
                                 }}
                               >
                                 <Check size={10} />
-                                {resolvingCommentId === c.commentId ? "Đang xử lý..." : "Đã khắc phục (Resolve)"}
+                                {resolvingCommentId === c.commentId ? "Đang xử lý..." : "Đã khắc phục"}
                               </button>
                             )}
                           </div>
@@ -1181,7 +1181,7 @@ export default function TrungTamPheDuyetManagerPage() {
                       }}
                     >
                       <FileText size={15} />
-                      Nội dung tài liệu (Markdown)
+                      Nội dung tài liệu
                     </button>
 
                     <button
@@ -1205,7 +1205,7 @@ export default function TrungTamPheDuyetManagerPage() {
                       }}
                     >
                       <History size={15} />
-                      Nhật ký lịch sử thay đổi (Audit trail) ({auditLogs.length})
+                      Nhật ký lịch sử thay đổi ({auditLogs.length})
                     </button>
                   </div>
 
@@ -1536,7 +1536,7 @@ export default function TrungTamPheDuyetManagerPage() {
                     <XCircle size={15} />
                     {processingAction === "REJECT"
                       ? "Đang từ chối..."
-                      : "Từ chối hẳn (REJECTED)"}
+                      : "Từ chối hẳn"}
                   </button>
                 </div>
               </div>
@@ -1566,7 +1566,7 @@ export default function TrungTamPheDuyetManagerPage() {
                 Chọn một tài liệu từ hàng đợi bên trái
               </h3>
               <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>
-                Bạn có thể xem trước nội dung Markdown, kiểm tra nhận xét của Staff và đối chiếu lịch sử thay đổi (Audit trail) trước khi ra quyết định xuất bản.
+                Bạn có thể xem trước nội dung tài liệu, kiểm tra nhận xét và đối chiếu lịch sử thay đổi trước khi ra quyết định xuất bản.
               </p>
             </div>
           )}

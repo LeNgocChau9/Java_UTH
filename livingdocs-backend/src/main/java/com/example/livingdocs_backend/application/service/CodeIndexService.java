@@ -695,9 +695,19 @@ public class CodeIndexService implements CodeIndexServicePort {
         // 3. Trích xuất đoạn mã nguồn của riêng thực thể (nếu sourceCode là toàn bộ file)
         String entitySourceSnippet = extractEntitySnippet(sourceCode, startLine, endLine, signature);
 
-        // 4. Tìm tài liệu tổng thể (Document) tương ứng với file / thực thể
+        // 4. Tìm tài liệu liên kết duy nhất của Repository (nếu không thấy theo entity)
         Long requestedDocId = request != null ? request.getDocumentId() : null;
         Document targetDoc = findTargetDocument(requestedDocId, repoId, filePath, className, methodName, updatedEntity.getEntityId());
+        if (targetDoc == null && repoId != null && documentRepositoryPort != null) {
+            List<Document> repoDocs = documentRepositoryPort.findByRepoId(repoId);
+            if (repoDocs == null || repoDocs.isEmpty()) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST,
+                        "Kho lưu trữ chưa được khởi tạo tài liệu gốc. Vui lòng Tự nhập thủ công hoặc Liên kết Google Docs / Confluence trước."
+                );
+            }
+            targetDoc = repoDocs.get(0);
+        }
 
         DocumentVersion latestVersion = null;
         String currentFullMarkdown = "";

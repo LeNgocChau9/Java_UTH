@@ -1115,12 +1115,12 @@ function FloatingChatBotInner() {
                                 {m.provider === "gemini" ? (
                                   <>
                                     <Sparkles size={11} style={{ color: "#2563eb" }} />
-                                    <span>Gemini API (Cloud)</span>
+                                    <span>Gemini API</span>
                                   </>
                                 ) : m.provider === "ollama" ? (
                                   <>
                                     <Zap size={11} style={{ color: "#d97706" }} />
-                                    <span>AI Local (Ollama GPU)</span>
+                                    <span>Ollama GPU</span>
                                   </>
                                 ) : (
                                   <span>Trợ lý Dự phòng</span>
@@ -1280,7 +1280,7 @@ function FloatingChatBotInner() {
                     boxShadow: listening && voicePulse ? "0 0 0 4px rgba(220, 38, 38, 0.2)" : "none",
                     transition: "transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease",
                   }}
-                  title={listening ? "Đang nghe liên tục... bấm để dừng" : "Nói bằng giọng nói (Micro)"}
+                  title={listening ? "Đang nghe liên tục... bấm để dừng" : "Nhập bằng giọng nói"}
                 >
                   {listening ? (
                     <span

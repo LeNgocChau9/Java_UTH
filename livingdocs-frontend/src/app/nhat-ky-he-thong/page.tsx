@@ -241,7 +241,7 @@ export default function AuditLogPage() {
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-gray-900">
-                    Quản trị Chính sách Lưu trữ &amp; Dọn dẹp Nhật ký (Audit Retention)
+                    Quản trị Chính sách Lưu trữ &amp; Dọn dẹp Nhật ký
                   </h2>
                   <p className="text-xs text-gray-500">
                     Cấu hình thời hạn lưu trữ từ 30 – 365 ngày và kích hoạt dọn dẹp các bản ghi quá hạn

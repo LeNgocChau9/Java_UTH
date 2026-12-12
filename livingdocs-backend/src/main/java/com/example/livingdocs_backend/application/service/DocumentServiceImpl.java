@@ -13,15 +13,20 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.example.livingdocs_backend.application.dto.ChangelogResponse;
 import com.example.livingdocs_backend.application.dto.CreateDocumentRequest;
@@ -149,6 +154,8 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 tenantAccessService.requireCollectionAccess(request.getCollectionId());
             }
         }
+        ensureRepoCanInitializeCanonicalDoc(request.getRepoId());
+
         ActorRole role = resolveActorRole(request.getActorRole(), actorRole);
         String triggerType = (request.getTriggerType() != null && !request.getTriggerType().isBlank())
                 ? request.getTriggerType()
@@ -161,6 +168,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 .title(request.getTitle())
                 .targetPath(request.getTargetPath())
                 .templateId(request.getTemplateId())
+                .sourceType("MANUAL")
                 .status(DocumentStatus.DRAFT)
                 .currentVersion(1)
                 .createdAt(Instant.now())
@@ -216,6 +224,88 @@ public class DocumentServiceImpl implements DocumentServicePort {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Optional<DocumentDetailResponse> getCanonicalDocumentForRepo(Long repoId) {
+        if (repoId == null) {
+            return Optional.empty();
+        }
+        if (tenantAccessService != null) {
+            tenantAccessService.requireRepositoryAccess(repoId);
+        }
+        List<Document> docs = documentRepositoryPort.findByRepoId(repoId);
+        if (docs == null || docs.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(getDocumentById(docs.get(0).getDocId()));
+    }
+
+    @Override
+    @Transactional
+    public DocumentResponse syncLinkedExternalDocument(Long docId, String apiToken, Long actorId, String actorRole) {
+        if (tenantAccessService != null) {
+            tenantAccessService.requireDocumentAccess(docId);
+        }
+        Document document = documentRepositoryPort.findById(docId)
+                .orElseThrow(() -> new DocumentNotFoundException(docId));
+
+        String sourceType = document.getSourceType() != null ? document.getSourceType().toUpperCase().trim() : "";
+        String sourceUrl = document.getSourceUrl();
+        if ((!"GOOGLE_DOCS".equals(sourceType) && !"CONFLUENCE".equals(sourceType))
+                || sourceUrl == null || sourceUrl.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Tài liệu này không liên kết với Google Docs hoặc Confluence."
+            );
+        }
+
+        if (apiToken != null && !apiToken.isBlank()
+                && externalIntegrationService != null
+                && "CONFLUENCE".equals(sourceType)
+                && document.getRepoId() != null) {
+            try {
+                Long wsId = tenantAccessService != null
+                        ? tenantAccessService.requireRepositoryAccess(document.getRepoId())
+                        : null;
+                var updateReq = new com.example.livingdocs_backend.application.dto.integration.UpdateExternalIntegrationRequest();
+                updateReq.setEnabled(true);
+                updateReq.setApiToken(apiToken.trim());
+                externalIntegrationService.upsertIntegration(sourceType, updateReq, actorId, wsId);
+            } catch (Exception ignored) {}
+        }
+
+        ExternalDocumentFetchService fetcher = this.externalDocumentFetchService != null
+                ? this.externalDocumentFetchService
+                : new ExternalDocumentFetchService(new com.fasterxml.jackson.databind.ObjectMapper(), null);
+        String latestContent = fetcher.fetchContent(sourceType, sourceUrl, apiToken);
+        if (latestContent == null || latestContent.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không lấy được nội dung mới từ nguồn " + sourceType);
+        }
+
+        UpdateDocumentRequest updateReq = UpdateDocumentRequest.builder()
+                .content(latestContent)
+                .actorRole(actorRole)
+                .triggerType("SYNC_" + sourceType)
+                .build();
+        DocumentResponse updated = updateDocument(docId, updateReq, actorId, actorRole);
+        autoLinkDocumentWithCode(docId, document.getRepoId(), latestContent);
+        return updated;
+    }
+
+    private void ensureRepoCanInitializeCanonicalDoc(Long repoId) {
+        if (repoId == null) return;
+        List<Document> existingDocs = documentRepositoryPort.findByRepoId(repoId);
+        if (existingDocs != null && !existingDocs.isEmpty()) {
+            Document existing = existingDocs.get(0);
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Kho lưu trữ này đã liên kết tài liệu chính \"" + existing.getTitle()
+                            + "\" (#" + existing.getDocId()
+                            + "). Chỉ được thao tác trực tiếp trên tài liệu đã liên kết (chỉ Admin/Manager xóa mới có thể liên kết lại)."
+            );
+        }
+    }
+
+    @Override
     @Transactional
     public DocumentResponse updateDocument(Long docId, UpdateDocumentRequest request, Long actorId, String actorRole) {
         if (tenantAccessService != null) {
@@ -229,16 +319,15 @@ public class DocumentServiceImpl implements DocumentServicePort {
 
         DocumentStatus currentStatus = document.getStatus() != null ? document.getStatus() : DocumentStatus.DRAFT;
 
-        // 1. Chặn tuyệt đối việc ghi đè tài liệu đã xuất bản (PUBLISHED) qua PUT /api/documents/{docId}
-        if (currentStatus == DocumentStatus.PUBLISHED) {
-            throw new com.example.livingdocs_backend.domain.exception.InvalidDocumentStatusTransitionException(
-                    "Không thể chỉnh sửa hoặc ghi đè trực tiếp tài liệu đã xuất bản (PUBLISHED). Vui lòng dùng luồng khôi phục phiên bản hoặc tạo bản nháp mới.");
-        }
-
-        // 2. Chặn việc tự ý đổi raw status trái phép qua PUT /api/documents/{docId}
+        // 1. Chặn việc tự ý đổi raw status trái phép qua PUT /api/documents/{docId}
         if (request != null && request.getStatus() != null && request.getStatus() != currentStatus) {
             throw new com.example.livingdocs_backend.domain.exception.InvalidDocumentStatusTransitionException(
                     currentStatus, request.getStatus());
+        }
+
+        // Theo quy trình 1 Repo <-> 1 Tài liệu chính: sửa tài liệu đã PUBLISHED sẽ tạo phiên bản nháp mới v(N+1) trên chính docId này
+        if (currentStatus == DocumentStatus.PUBLISHED) {
+            document.setStatus(DocumentStatus.DRAFT);
         }
 
         ActorRole role = resolveActorRole(request.getActorRole(), actorRole);
@@ -779,9 +868,36 @@ public class DocumentServiceImpl implements DocumentServicePort {
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
 
-        if (document.getStatus() == DocumentStatus.PUBLISHED) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdminOrManager = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_MANAGER".equals(a.getAuthority()));
+
+        if (document.getStatus() == DocumentStatus.PUBLISHED && !isAdminOrManager) {
             throw new com.example.livingdocs_backend.domain.exception.InvalidDocumentStatusTransitionException(
-                    "Không thể xóa tài liệu đã xuất bản chính thức (PUBLISHED) để bảo toàn chuỗi băm kiểm toán.");
+                    "Chỉ Quản trị viên (ADMIN) hoặc Quản lý (MANAGER) mới có quyền xóa tài liệu đã xuất bản.");
+        }
+
+        // Gỡ liên kết phụ thuộc ở các bảng liên quan trước khi xóa phiên bản và tài liệu
+        if (jdbcTemplate != null) {
+            if (tableExists("review_comments") && tableExists("reviews")) {
+                jdbcTemplate.update(
+                        "DELETE FROM review_comments WHERE doc_id = ? OR review_id IN (SELECT review_id FROM reviews WHERE doc_id = ?)",
+                        docId, docId);
+            }
+            for (var ref : Map.of(
+                    "reviews", "doc_id",
+                    "doc_code_links", "document_id",
+                    "changelogs", "document_id",
+                    "document_change_alerts", "document_id",
+                    "drift_alerts", "document_id",
+                    "knowledge_chunks", "document_id").entrySet()) {
+                if (tableExists(ref.getKey())) {
+                    jdbcTemplate.update("DELETE FROM " + ref.getKey() + " WHERE " + ref.getValue() + " = ?", docId);
+                }
+            }
+            if (tableExists("chat_message_queue")) {
+                jdbcTemplate.update("UPDATE chat_message_queue SET doc_id = NULL WHERE doc_id = ?", docId);
+            }
         }
 
         // Xóa các phiên bản liên kết
@@ -795,6 +911,15 @@ public class DocumentServiceImpl implements DocumentServicePort {
         }
 
         log.info("Đã xóa tài liệu ID: {} bởi actor: {}", docId, actorId);
+    }
+
+    private boolean tableExists(String tableName) {
+        Boolean exists = jdbcTemplate.queryForObject(
+                "SELECT to_regclass(?) IS NOT NULL",
+                Boolean.class,
+                "public." + tableName
+        );
+        return Boolean.TRUE.equals(exists);
     }
 
     @Override
@@ -2004,6 +2129,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         if (tenantAccessService != null) {
             tenantAccessService.requireRepositoryAccess(repoId);
         }
+        ensureRepoCanInitializeCanonicalDoc(repoId);
 
         String fileName = file.getOriginalFilename();
         String docTitle = (title != null && !title.isBlank())
@@ -2087,13 +2213,21 @@ public class DocumentServiceImpl implements DocumentServicePort {
         if (tenantAccessService != null) {
             tenantAccessService.requireRepositoryAccess(request.getRepoId());
         }
+        ensureRepoCanInitializeCanonicalDoc(request.getRepoId());
+
         if (request.getTitle() == null || request.getTitle().isBlank()) {
             throw new IllegalArgumentException("Tiêu đề tài liệu không được để trống");
         }
 
         String sourceType = (request.getSourceType() != null && !request.getSourceType().isBlank())
                 ? request.getSourceType().toUpperCase().trim()
-                : "MANUAL";
+                : "";
+        if (!"GOOGLE_DOCS".equals(sourceType) && !"CONFLUENCE".equals(sourceType)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Chỉ hỗ trợ liên kết nguồn ngoài từ Google Docs (GOOGLE_DOCS) hoặc Confluence (CONFLUENCE)."
+            );
+        }
 
         String targetPath = (request.getTargetPath() != null && !request.getTargetPath().isBlank())
                 ? request.getTargetPath().trim()

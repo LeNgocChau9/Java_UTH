@@ -993,7 +993,7 @@ export default function SourceTreePage() {
                     />
                     <input
                       type="text"
-                      placeholder="Tìm kiếm tức thời (Class, Method, Field, SQL)..."
+                      placeholder="Tìm kiếm tức thời theo lớp, phương thức, trường, SQL..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-36 sm:w-44 rounded-lg border border-slate-300 bg-white pl-8 pr-2.5 py-1.5 text-xs text-slate-800 placeholder-slate-400 shadow-sm focus:border-emerald-500 focus:outline-none   "
@@ -1113,7 +1113,7 @@ export default function SourceTreePage() {
                             >
                               {isOutdated ? (
                                 <>
-                                  <AlertCircle size={10} /> Tài liệu lỗi thời (OUTDATED)
+                                  <AlertCircle size={10} /> Tài liệu lỗi thời
                                 </>
                               ) : isDocumented ? (
                                 <>

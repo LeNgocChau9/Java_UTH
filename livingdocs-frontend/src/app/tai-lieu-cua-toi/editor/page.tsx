@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { RichDocEditor } from "@/components/shared/RichDocEditor";
+import { RepoDocGatePanel } from "@/components/shared/RepoDocGatePanel";
 import { MarkdownViewer } from "@/components/shared/MarkdownViewer";
 import { documentService, downloadMarkdownFile, saveBlob } from "@/services/documentService";
 import { repoService, type RepoItem } from "@/services/repoService";
@@ -668,6 +669,24 @@ function EditorContent() {
     fetchMetadata();
   }, [docIdParam]);
 
+  // Khi vào editor mà chưa có docIdParam: kiểm tra tài liệu liên kết duy nhất của repoId
+  useEffect(() => {
+    if (docIdParam || !repoId) return;
+    let cancelled = false;
+    documentService
+      .getCanonicalDocumentByRepo(repoId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.linked && res.document?.docId) {
+          router.replace(`/tai-lieu-cua-toi/editor?docId=${res.document.docId}`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [docIdParam, repoId, router]);
+
   // Nạp chi tiết tài liệu nếu đang sửa (docId)
   useEffect(() => {
     if (!docIdParam) return;
@@ -855,7 +874,7 @@ function EditorContent() {
         setCurrentVersion(reviewed.currentVersion);
         setIsDirty(false);
         if (activeDocId) fetchReviewComments(activeDocId);
-        notify("success", "Đã gửi tài liệu để review thành công! Trạng thái: Chờ duyệt (Staff Reviewer).");
+        notify("success", "Đã gửi tài liệu để duyệt thành công! Trạng thái: Chờ duyệt.");
       }
     } catch (err: any) {
       notify("error", "Gửi review thất bại: " + (err.response?.data?.message || err.message));
@@ -1247,7 +1266,7 @@ function EditorContent() {
               onClick={handleSaveDraft}
               disabled={saving || submittingReview}
               className="ld-btn ld-btn-secondary"
-              title="Lưu bản nháp (Ctrl+S)"
+              title="Lưu bản nháp"
             >
               <Save size={15} style={{ color: "#087f5b" }} />
               <span>{saving ? "Đang lưu..." : "Lưu nháp"}</span>
@@ -1321,7 +1340,7 @@ function EditorContent() {
             fontSize: 13,
           }}
         >
-          {/* Bộ sưu tập (Collection) */}
+          {/* Bộ sưu tập */}
           <div>
             <label
               style={{
@@ -1333,7 +1352,7 @@ function EditorContent() {
                 textTransform: "uppercase",
               }}
             >
-              Bộ sưu tập (Collection)
+              Bộ sưu tập
             </label>
             <select
               value={collectionId || ""}
@@ -1366,16 +1385,18 @@ function EditorContent() {
                 textTransform: "uppercase",
               }}
             >
-              Kho lưu trữ (Repository)
+              Kho lưu trữ
             </label>
             <select
               value={repoId}
+              disabled={Boolean(docId)}
               onChange={(e) => {
                 setRepoId(parseInt(e.target.value, 10));
                 setIsDirty(true);
               }}
               className="ld-select"
               style={{ width: "100%", padding: "6px 10px", fontSize: 13 }}
+              title={docId ? "Tài liệu đã gắn cố định với Repository này" : "Chọn Kho lưu trữ"}
             >
               {repos.length === 0 ? (
                 <option value={1}>livingdocs-backend</option>
@@ -1401,7 +1422,7 @@ function EditorContent() {
                 textTransform: "uppercase",
               }}
             >
-              Đường dẫn tệp đích (Target File Path)
+              Đường dẫn tệp đích
             </label>
             <div style={{ position: "relative" }}>
               <input
@@ -1576,6 +1597,18 @@ function EditorContent() {
           overflow: "hidden",
         }}
       >
+        {!docId && !docIdParam ? (
+          <div style={{ flex: 1, overflowY: "auto", padding: 16, background: "#f8fafc" }}>
+            <RepoDocGatePanel
+              repoId={repoId}
+              repoLabel={repos.find((r) => r.repositoryId === repoId)?.repoFullName || repos.find((r) => r.repositoryId === repoId)?.repoName}
+              onLinked={(created) => {
+                notify("success", `Đã khởi tạo tài liệu chính "${created.title}".`);
+                router.replace(`/tai-lieu-cua-toi/editor?docId=${created.docId}`);
+              }}
+            />
+          </div>
+        ) : (
         <RichDocEditor
           value={content}
           onChange={(nextMd) => {
@@ -1691,6 +1724,7 @@ function EditorContent() {
             </div>
           }
         />
+        )}
       </div>
         </div>
 
@@ -1838,7 +1872,7 @@ function EditorContent() {
             {/* Template Selector & Run Button */}
             <div style={{ padding: 12, borderBottom: "1px solid var(--color-border)", background: "#fafafa" }}>
               <label style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#64748b", marginBottom: 4 }}>
-                Mẫu chuẩn (Doc Template)
+                Mẫu chuẩn
               </label>
               <select
                 value={selectedTemplateId || ""}
@@ -1925,7 +1959,7 @@ function EditorContent() {
                       }}
                     >
                       <Sparkles size={13} />
-                      Mở Hộp thoại Tùy chọn Bổ sung (Options)
+                      Mở Hộp thoại Tùy chọn Bổ sung
                     </button>
                   )}
                 </div>
@@ -2212,7 +2246,7 @@ function EditorContent() {
                       Chưa thực hiện thẩm định chất lượng
                     </p>
                     <p style={{ fontSize: 11, lineHeight: 1.5, margin: "0 0 16px", maxWidth: 300 }}>
-                      Bấm &quot;Quét chất lượng&quot; để tính 3 chỉ số thật từ AST mã nguồn, quét bắt ký hiệu ảo giác AI (Phantom Symbols) và kiểm tra điều kiện chặn PR Gate.
+                      Bấm &quot;Quét chất lượng&quot; để tính 3 chỉ số thật từ AST mã nguồn, quét bắt ký hiệu ảo giác AI và kiểm tra điều kiện chặn PR Gate.
                     </p>
                     <button
                       type="button"
@@ -2277,7 +2311,7 @@ function EditorContent() {
                     {/* 3 Real Metrics Cards */}
                     <div style={{ padding: "10px 12px", borderBottom: "1px solid #f1f5f9", background: "#ffffff" }}>
                       <span style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: 0.5 }}>
-                        3 Chỉ Số Thẩm Định Thật (AST Ground Truth)
+                        3 Chỉ Số Thẩm Định Thật AST
                       </span>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginTop: 6 }}>
                         {/* Metric 1 */}
@@ -2797,7 +2831,7 @@ function EditorContent() {
                               }}
                             >
                               <Check size={11} />
-                              {resolvingCommentId === c.commentId ? "Đang lưu..." : "Đã khắc phục (Resolve)"}
+                              {resolvingCommentId === c.commentId ? "Đang lưu..." : "Đã khắc phục"}
                             </button>
                           ) : (
                             <span style={{ fontSize: 10, color: "#16a34a", fontWeight: 600, display: "flex", alignItems: "center", gap: 3 }}>
@@ -2884,7 +2918,7 @@ function EditorContent() {
               <ul style={{ margin: 0, paddingLeft: 18 }}>
                 <li>Tự động lưu nội dung mới nhất vào phiên bản tiếp theo.</li>
                 <li>Chuyển trạng thái từ <strong>DRAFT</strong> sang <strong>UNDER_REVIEW_STAFF</strong>.</li>
-                <li>Thông báo tới các kiểm duyệt viên (Staff Reviewers) để xem xét nội dung.</li>
+                <li>Thông báo tới các kiểm duyệt viên để xem xét nội dung.</li>
               </ul>
             </div>
 

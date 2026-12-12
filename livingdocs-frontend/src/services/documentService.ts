@@ -161,6 +161,29 @@ export const documentService = {
   },
 
   /**
+   * Lấy tài liệu liên kết chính thức duy nhất của một Repository (nếu đã khởi tạo)
+   */
+  async getCanonicalDocumentByRepo(
+    repoId: number
+  ): Promise<{ linked: boolean; document: DocumentDetail | null }> {
+    const res = await apiClient.get<{ linked: boolean; document: DocumentDetail | null }>(
+      `/api/documents/repo/${repoId}/canonical`
+    );
+    return res.data;
+  },
+
+  /**
+   * Đồng bộ lại nội dung mới nhất từ Google Docs hoặc Confluence vào chính tài liệu đã liên kết
+   */
+  async syncExternalDocument(docId: number, apiToken?: string): Promise<DocumentItem> {
+    const res = await apiClient.post<DocumentItem>(
+      `/api/documents/${docId}/sync-external`,
+      apiToken ? { apiToken } : {}
+    );
+    return res.data;
+  },
+
+  /**
    * Chuyển trạng thái tài liệu từ REJECTED về DRAFT (Mở lại bản nháp)
    */
   async reopenDraft(docId: number): Promise<DocumentItem> {
