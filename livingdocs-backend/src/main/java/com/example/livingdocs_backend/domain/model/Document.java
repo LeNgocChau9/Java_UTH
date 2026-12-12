@@ -25,6 +25,8 @@ public class Document {
     private DocumentStatus status = DocumentStatus.DRAFT;
     @Builder.Default
     private Integer currentVersion = 1;
+    @Builder.Default
+    private Boolean isFrozen = false;
     private Instant createdAt;
     private Instant updatedAt;
 }

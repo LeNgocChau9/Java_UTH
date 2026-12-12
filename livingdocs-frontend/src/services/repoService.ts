@@ -191,6 +191,21 @@ export const repoService = {
     return res.data;
   },
 
+  async unlinkGroupGithub(workspaceId?: number): Promise<{ unlinked: boolean; message: string }> {
+    const res = await apiClient.post<{ unlinked: boolean; message: string }>("/api/repos/connections/group/unlink", null, {
+      params: workspaceId ? { workspaceId } : undefined,
+    });
+    return res.data;
+  },
+
+  async connectGroupPat(githubToken: string, workspaceId?: number): Promise<GitHubConnectionStatusItem> {
+    const res = await apiClient.post<GitHubConnectionStatusItem>("/api/repos/connections/group/pat", {
+      githubToken,
+      workspaceId,
+    });
+    return res.data;
+  },
+
   async reindexRepository(id: number): Promise<{ status: string; repositoryId: number; indexedCount: number; message: string }> {
     const res = await apiClient.post<{ status: string; repositoryId: number; indexedCount: number; message: string }>(`/api/repos/${id}/reindex`);
     return res.data;

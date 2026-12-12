@@ -79,6 +79,16 @@ public interface RepositoryServicePort {
     default GitHubClientPort.WebhookSetupResult setupRepositoryWebhook(Long repositoryId, Long currentUserId) {
         return new GitHubClientPort.WebhookSetupResult(false, null, "", "Chưa hỗ trợ");
     }
+
+    /**
+     * Hủy liên kết GitHub hiện tại của nhóm (chỉ TECH_LEAD/MANAGER/ADMIN), đóng băng toàn bộ tài liệu cũ và vô hiệu hóa repo cũ.
+     */
+    void unlinkGroupGithubConnection(Long workspaceId, Long currentUserId);
+
+    /**
+     * Kết nối hoặc gia hạn kết nối GitHub của nhóm bằng Personal Access Token (PAT) không thời hạn.
+     */
+    com.example.livingdocs_backend.application.dto.github.GitHubConnectionStatusResponse connectGroupPatToken(Long workspaceId, String githubToken, Long currentUserId);
 }
 
 

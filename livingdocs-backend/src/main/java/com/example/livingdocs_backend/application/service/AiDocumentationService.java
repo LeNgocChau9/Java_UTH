@@ -172,7 +172,13 @@ public class AiDocumentationService implements AiDocumentationServicePort {
                         "Kho lưu trữ chưa được khởi tạo tài liệu gốc. Vui lòng Tự nhập thủ công hoặc Liên kết Google Docs / Confluence trước khi dùng AI."
                 );
             }
-            canonicalDoc = existingDocs.get(0);
+            canonicalDoc = existingDocs.stream()
+                    .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                    .findFirst()
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.FORBIDDEN,
+                            "Tài liệu của kho lưu trữ đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết."
+                    ));
         }
 
         String branch = StringUtils.hasText(request.branch())

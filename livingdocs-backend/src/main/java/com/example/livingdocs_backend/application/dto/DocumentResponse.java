@@ -65,4 +65,7 @@ public class DocumentResponse {
 
     @Schema(description = "Điểm tương đồng kết hợp (Hybrid Score) từ 0.0 đến 1.0")
     private Double similarityScore;
+
+    @Schema(description = "true nếu tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết")
+    private Boolean isFrozen;
 }

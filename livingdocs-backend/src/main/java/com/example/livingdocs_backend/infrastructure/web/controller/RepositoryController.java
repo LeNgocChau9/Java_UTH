@@ -258,7 +258,7 @@ public class RepositoryController {
 
     @GetMapping("/connections")
     @PreAuthorize("hasAnyRole('DEVELOPER','STAFF','MANAGER','TECH_LEAD','ADMIN')")
-    @Operation(summary = "Lấy danh sách các kết nối GitHub và trạng thái hiện tại trong workspace")
+    @Operation(summary = "Lấy kết nối GitHub dùng chung của nhóm và trạng thái hiện tại")
     public ResponseEntity<List<com.example.livingdocs_backend.application.dto.github.GitHubConnectionStatusResponse>> listConnections(
             @RequestParam(value = "workspaceId", required = false) Long workspaceId) {
         List<GitHubConnectionEntity> connections;
@@ -269,11 +269,25 @@ public class RepositoryController {
             }
             Long targetWorkspaceId = tenantAccessService.resolveReadWorkspaceId(workspaceId);
             connections = targetWorkspaceId != null
-                    ? gitHubConnectionRepository.findByWorkspaceId(targetWorkspaceId)
-                    : gitHubConnectionRepository.findAll();
+                    ? gitHubConnectionRepository.findFirstByWorkspaceIdOrderByUpdatedAtDesc(targetWorkspaceId)
+                            .map(List::of).orElseGet(List::of)
+                    : new java.util.ArrayList<>(gitHubConnectionRepository.findAll().stream()
+                            .filter(c -> c.getWorkspaceId() != null)
+                            .collect(java.util.stream.Collectors.toMap(
+                                    GitHubConnectionEntity::getWorkspaceId,
+                                    c -> c,
+                                    (a, b) -> {
+                                        var at = a.getUpdatedAt();
+                                        var bt = b.getUpdatedAt();
+                                        if (at == null) return b;
+                                        if (bt == null) return a;
+                                        return bt.isAfter(at) ? b : a;
+                                    }))
+                            .values());
         } else {
             Long targetWorkspaceId = workspaceId != null ? workspaceId : 1L;
-            connections = gitHubConnectionRepository.findByWorkspaceId(targetWorkspaceId);
+            connections = gitHubConnectionRepository.findFirstByWorkspaceIdOrderByUpdatedAtDesc(targetWorkspaceId)
+                    .map(List::of).orElseGet(List::of);
         }
         List<com.example.livingdocs_backend.application.dto.github.GitHubConnectionStatusResponse> list = connections
                 .stream()
@@ -294,26 +308,50 @@ public class RepositoryController {
         return ResponseEntity.ok(list);
     }
 
+    @PostMapping("/connections/group/unlink")
+    @PreAuthorize("hasAnyRole('TECH_LEAD','MANAGER','ADMIN')")
+    @Operation(summary = "Hủy liên kết GitHub của nhóm và đóng băng toàn bộ tài liệu cũ")
+    public ResponseEntity<java.util.Map<String, Object>> unlinkGroupGithub(
+            @RequestParam(value = "workspaceId", required = false) Long workspaceId,
+            @AuthenticationPrincipal UserPrincipal userPrincipal) {
+        Long userId = userPrincipal != null ? userPrincipal.getUserId() : 1L;
+        repositoryService.unlinkGroupGithubConnection(workspaceId, userId);
+        return ResponseEntity.ok(java.util.Map.of(
+                "unlinked", true,
+                "message", "Đã hủy liên kết GitHub của nhóm và đóng băng toàn bộ tài liệu cũ."));
+    }
+
+    @PostMapping("/connections/group/pat")
+    @PreAuthorize("hasAnyRole('TECH_LEAD','MANAGER','ADMIN')")
+    @Operation(summary = "Liên kết hoặc cập nhật GitHub của nhóm bằng Personal Access Token")
+    public ResponseEntity<com.example.livingdocs_backend.application.dto.github.GitHubConnectionStatusResponse> connectGroupPat(
+            @RequestBody java.util.Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal userPrincipal) {
+        Long userId = userPrincipal != null ? userPrincipal.getUserId() : 1L;
+        Long workspaceId = null;
+        if (body != null && body.get("workspaceId") instanceof Number num) {
+            workspaceId = num.longValue();
+        }
+        String githubToken = body != null && body.get("githubToken") != null
+                ? String.valueOf(body.get("githubToken"))
+                : "";
+        return ResponseEntity.ok(repositoryService.connectGroupPatToken(workspaceId, githubToken, userId));
+    }
+
     private void autoImportReposIfNeeded(Long workspaceId, Long userId) {
         if (workspaceId == null) {
             return;
         }
         try {
-            if (userId != null) {
-                Optional<GitHubConnectionEntity> userConnOpt = gitHubConnectionRepository
-                        .findByWorkspaceIdAndUserId(workspaceId, userId);
-                if (userConnOpt.isPresent()) {
-                    GitHubConnectionEntity userConn = userConnOpt.get();
-                    if (repositoryRepository.findByConnectionId(userConn.getConnectionId()).isEmpty()) {
-                        importReposFromConnection(workspaceId, userConn);
-                    }
-                }
+            var primaryConnOpt = gitHubConnectionRepository.findFirstByWorkspaceIdOrderByUpdatedAtDesc(workspaceId);
+            if (primaryConnOpt.isEmpty()) {
+                return;
             }
-
-            if (repositoryRepository.findByWorkspaceId(workspaceId).isEmpty()) {
-                for (GitHubConnectionEntity conn : gitHubConnectionRepository.findByWorkspaceId(workspaceId)) {
-                    importReposFromConnection(workspaceId, conn);
-                }
+            GitHubConnectionEntity primaryConn = primaryConnOpt.get();
+            if (repositoryRepository.findByConnectionId(primaryConn.getConnectionId()).isEmpty()
+                    && repositoryRepository.findByWorkspaceId(workspaceId).stream()
+                            .noneMatch(r -> Boolean.TRUE.equals(r.getIsActive()))) {
+                importReposFromConnection(workspaceId, primaryConn);
             }
         } catch (Exception ignored) {
         }

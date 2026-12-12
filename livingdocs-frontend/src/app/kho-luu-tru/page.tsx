@@ -487,7 +487,15 @@ export default function RepoManagementPage() {
             Quản lý Kho lưu trữ GitHub
           </h1>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("livingdocs:open_github_modal"))}
+            className="ld-btn ld-btn-secondary"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}
+          >
+            <FolderGit2 size={16} /> Quản lý GitHub nhóm
+          </button>
           <button
             type="button"
             onClick={handleManualVerifyTokens}
@@ -508,103 +516,6 @@ export default function RepoManagementPage() {
           </button>
         </div>
       </div>
-
-      {/* THANH CẢNH BÁO MÀU ĐỎ: PHÁT HIỆN TOKEN GITHUB BỊ THU HỒI HOẶC HẾT HẠN */}
-      {tokenAlert && (
-        <div
-          style={{
-            marginBottom: 20,
-            padding: "16px 20px",
-            borderRadius: 12,
-            background: "#450a0a",
-            border: "1.5px solid #ef4444",
-            color: "#fecaca",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 16,
-            boxShadow: "0 4px 14px rgba(239, 68, 68, 0.25)",
-            animation: "pulse 2s infinite ease-in-out",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <div
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: "50%",
-                background: "rgba(239, 68, 68, 0.2)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              <AlertCircle size={24} style={{ color: "#f87171" }} />
-            </div>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 14, color: "#ffffff", display: "flex", alignItems: "center", gap: 8 }}>
-                <span>CẢNH BÁO TOÀN VẸN TOKEN GITHUB</span>
-                <span
-                  style={{
-                    fontSize: 10,
-                    textTransform: "uppercase",
-                    padding: "2px 8px",
-                    borderRadius: 4,
-                    background: "#7f1d1d",
-                    color: "#fca5a5",
-                    fontWeight: 700,
-                    letterSpacing: 0.5,
-                  }}
-                >
-                  {tokenAlert.status}
-                </span>
-              </div>
-              <p style={{ margin: "4px 0 0", fontSize: 13, color: "#fca5a5", lineHeight: 1.5 }}>
-                {tokenAlert.message}
-              </p>
-            </div>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-            <button
-              type="button"
-              onClick={handleRenewToken}
-              className="ld-btn"
-              style={{
-                background: "#dc2626",
-                color: "#ffffff",
-                fontWeight: 600,
-                fontSize: 13,
-                padding: "8px 16px",
-                borderRadius: 8,
-                border: "1px solid #ef4444",
-                boxShadow: "0 2px 8px rgba(220, 38, 38, 0.4)",
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                cursor: "pointer",
-              }}
-            >
-              <RefreshCw size={14} /> Cấp lại quyền & Kết nối lại
-            </button>
-            <button
-              type="button"
-              onClick={() => setTokenAlert(null)}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "#fca5a5",
-                cursor: "pointer",
-                padding: 4,
-              }}
-              title="Đóng cảnh báo"
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Banner thông báo trạng thái toàn trang (khi gia hạn thành công hoặc gặp sự cố) */}
       {globalNotice && (
@@ -777,22 +688,22 @@ export default function RepoManagementPage() {
                             <GitBranch size={11} /> {repo.defaultBranch || "main"}
                           </span>
 
-                          {/* Huy hiệu cảnh báo Token của Repo */}
+                          {/* Trạng thái Token của Repo */}
                           {repo.tokenStatus && repo.tokenStatus !== "CONNECTED" && (
                             <span
                               className="ld-badge"
                               style={{
-                                background: "#fef2f2",
-                                color: "#b91c1c",
-                                border: "1px solid #fecaca",
+                                background: "#f1f5f9",
+                                color: "#475569",
+                                border: "1px solid #cbd5e1",
                                 display: "inline-flex",
                                 alignItems: "center",
                                 gap: 4,
-                                fontWeight: 700,
+                                fontWeight: 600,
                               }}
-                              title={repo.tokenWarningMessage || `Token ${repo.tokenStatus}`}
+                              title={repo.tokenWarningMessage || "Đang xem ở trạng thái Không có token"}
                             >
-                              <AlertCircle size={11} /> Token {repo.tokenStatus}
+                              Không có token
                             </span>
                           )}
                         </div>
@@ -868,17 +779,14 @@ export default function RepoManagementPage() {
                     {selectedRepo.tokenStatus && selectedRepo.tokenStatus !== "CONNECTED" && (
                       <button
                         type="button"
-                        onClick={handleRenewToken}
-                        className="ld-btn ld-btn-sm"
+                        onClick={() => window.dispatchEvent(new CustomEvent("livingdocs:open_github_modal"))}
+                        className="ld-btn ld-btn-secondary ld-btn-sm"
                         style={{
-                          background: "#dc2626",
-                          color: "#ffffff",
                           fontSize: 12,
                           gap: 5,
-                          border: "1px solid #ef4444",
                         }}
                       >
-                        <AlertCircle size={12} /> Cấp lại quyền Token
+                        <RefreshCw size={12} /> Gia hạn phiên GitHub
                       </button>
                     )}
                     <button

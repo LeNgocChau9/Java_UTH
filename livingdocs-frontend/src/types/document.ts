@@ -38,6 +38,7 @@ export interface DocumentItem {
   missingHeadings?: string[];
   snippet?: string | null;
   similarityScore?: number | null;
+  isFrozen?: boolean;
 }
 
 export interface ImportExternalDocPayload {

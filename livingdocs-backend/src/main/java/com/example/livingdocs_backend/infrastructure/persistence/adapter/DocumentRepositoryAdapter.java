@@ -109,6 +109,7 @@ public class DocumentRepositoryAdapter implements DocumentRepositoryPort {
                 .sourceUrl(domain.getSourceUrl())
                 .status(domain.getStatus())
                 .currentVersion(domain.getCurrentVersion() != null ? domain.getCurrentVersion() : 1)
+                .isFrozen(Boolean.TRUE.equals(domain.getIsFrozen()))
                 .createdAt(domain.getCreatedAt())
                 .updatedAt(domain.getUpdatedAt())
                 .build();
@@ -126,6 +127,7 @@ public class DocumentRepositoryAdapter implements DocumentRepositoryPort {
                 .sourceUrl(entity.getSourceUrl())
                 .status(entity.getStatus())
                 .currentVersion(entity.getCurrentVersion())
+                .isFrozen(Boolean.TRUE.equals(entity.getIsFrozen()))
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
                 .build();

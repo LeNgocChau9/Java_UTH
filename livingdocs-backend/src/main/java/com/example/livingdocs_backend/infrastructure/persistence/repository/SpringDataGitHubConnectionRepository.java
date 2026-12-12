@@ -15,6 +15,8 @@ public interface SpringDataGitHubConnectionRepository extends JpaRepository<GitH
 
     Optional<GitHubConnectionEntity> findFirstByWorkspaceIdOrderByCreatedAtDesc(Long workspaceId);
 
+    Optional<GitHubConnectionEntity> findFirstByWorkspaceIdOrderByUpdatedAtDesc(Long workspaceId);
+
     Optional<GitHubConnectionEntity> findFirstByGithubUserIdOrderByUpdatedAtDesc(Long githubUserId);
 
     Optional<GitHubConnectionEntity> findFirstByGithubUsernameIgnoreCaseOrderByUpdatedAtDesc(String githubUsername);

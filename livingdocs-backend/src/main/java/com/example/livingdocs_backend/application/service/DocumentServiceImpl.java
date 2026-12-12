@@ -236,7 +236,10 @@ public class DocumentServiceImpl implements DocumentServicePort {
         if (docs == null || docs.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(getDocumentById(docs.get(0).getDocId()));
+        return docs.stream()
+                .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                .findFirst()
+                .map(d -> getDocumentById(d.getDocId()));
     }
 
     @Override
@@ -247,6 +250,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         }
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         String sourceType = document.getSourceType() != null ? document.getSourceType().toUpperCase().trim() : "";
         String sourceUrl = document.getSourceUrl();
@@ -291,17 +295,31 @@ public class DocumentServiceImpl implements DocumentServicePort {
         return updated;
     }
 
+    private void assertNotFrozen(Document document) {
+        if (document != null && Boolean.TRUE.equals(document.getIsFrozen())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết."
+            );
+        }
+    }
+
     private void ensureRepoCanInitializeCanonicalDoc(Long repoId) {
         if (repoId == null) return;
         List<Document> existingDocs = documentRepositoryPort.findByRepoId(repoId);
-        if (existingDocs != null && !existingDocs.isEmpty()) {
-            Document existing = existingDocs.get(0);
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Kho lưu trữ này đã liên kết tài liệu chính \"" + existing.getTitle()
-                            + "\" (#" + existing.getDocId()
-                            + "). Chỉ được thao tác trực tiếp trên tài liệu đã liên kết (chỉ Admin/Manager xóa mới có thể liên kết lại)."
-            );
+        if (existingDocs != null) {
+            Document existing = existingDocs.stream()
+                    .filter(d -> !Boolean.TRUE.equals(d.getIsFrozen()))
+                    .findFirst()
+                    .orElse(null);
+            if (existing != null) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Kho lưu trữ này đã liên kết tài liệu chính \"" + existing.getTitle()
+                                + "\" (#" + existing.getDocId()
+                                + "). Chỉ được thao tác trực tiếp trên tài liệu đã liên kết (chỉ Admin/Manager xóa mới có thể liên kết lại)."
+                );
+            }
         }
     }
 
@@ -316,6 +334,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         }
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         DocumentStatus currentStatus = document.getStatus() != null ? document.getStatus() : DocumentStatus.DRAFT;
 
@@ -449,6 +468,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 .sourceUrl(document.getSourceUrl())
                 .structureWarning(structureWarning(document, latestVersion))
                 .missingHeadings(missingHeadings(document, latestVersion))
+                .isFrozen(Boolean.TRUE.equals(document.getIsFrozen()))
                 .build();
     }
 
@@ -578,6 +598,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
             )
             SELECT d.doc_id, d.collection_id, d.repo_id, d.title, d.target_path, d.status, d.current_version,
                    d.created_at, d.updated_at, d.template_id, d.source_type, d.source_url,
+                   COALESCE(d.is_frozen, FALSE) AS is_frozen,
                    v.version_id, v.version_num, v.content, v.hash, v.created_at AS version_created_at,
                    COALESCE(fts.fts_snippet, SUBSTRING(COALESCE(vec.vec_snippet, v.content) FROM 1 FOR 200)) AS snippet,
                    COALESCE(vec.vec_score, 0.0) * 0.6 + COALESCE(fts.fts_score, 0.0) * 0.4 AS combined_score
@@ -649,6 +670,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         String sql = """
             SELECT d.doc_id, d.collection_id, d.repo_id, d.title, d.target_path, d.status, d.current_version,
                    d.created_at, d.updated_at, d.template_id, d.source_type, d.source_url,
+                   COALESCE(d.is_frozen, FALSE) AS is_frozen,
                    v.version_id, v.version_num, v.content, v.hash, v.created_at AS version_created_at,
                    ts_headline('simple', COALESCE(v.content, ''), plainto_tsquery('simple', ?), 
                                'StartSel=<mark>, StopSel=</mark>, MaxWords=35, MinWords=15') AS snippet,
@@ -706,6 +728,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         String sql = """
             SELECT d.doc_id, d.collection_id, d.repo_id, d.title, d.target_path, d.status, d.current_version,
                    d.created_at, d.updated_at, d.template_id, d.source_type, d.source_url,
+                   COALESCE(d.is_frozen, FALSE) AS is_frozen,
                    v.version_id, v.version_num, v.content, v.hash, v.created_at AS version_created_at,
                    SUBSTRING(COALESCE(v.content, '') FROM 1 FOR 200) AS snippet,
                    1.0 AS combined_score
@@ -746,6 +769,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         Long templateId = rs.getObject("template_id") != null ? rs.getLong("template_id") : null;
         String sourceType = rs.getString("source_type");
         String sourceUrl = rs.getString("source_url");
+        boolean isFrozen = rs.getBoolean("is_frozen");
         String snippet = rs.getString("snippet");
         double combinedScore = rs.getDouble("combined_score");
 
@@ -784,6 +808,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 .sourceUrl(sourceUrl)
                 .snippet(snippet)
                 .similarityScore(combinedScore)
+                .isFrozen(isFrozen)
                 .latestVersion(versionResponse)
                 .build();
     }
@@ -867,6 +892,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         }
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         boolean isAdminOrManager = auth != null && auth.getAuthorities().stream()
@@ -960,6 +986,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         }
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         DocumentStatus currentStatus = document.getStatus() != null ? document.getStatus() : DocumentStatus.DRAFT;
         DocumentStatus nextStatus = DocumentStateMachine.transition(currentStatus, DocumentStatus.UNDER_REVIEW_STAFF);
@@ -998,6 +1025,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         }
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         DocumentStatus currentStatus = document.getStatus() != null ? document.getStatus()
                 : DocumentStatus.UNDER_REVIEW_STAFF;
@@ -1095,6 +1123,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         }
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         DocumentStatus currentStatus = document.getStatus() != null ? document.getStatus()
                 : DocumentStatus.UNDER_REVIEW_MANAGER;
@@ -1318,6 +1347,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
 
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         // 1. Tìm phiên bản mục tiêu cần khôi phục
         DocumentVersion targetVersionEntity = documentVersionRepositoryPort
@@ -1561,6 +1591,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
         // 1. Kiểm tra tài liệu tồn tại
         Document document = documentRepositoryPort.findById(docId)
                 .orElseThrow(() -> new DocumentNotFoundException(docId));
+        assertNotFrozen(document);
 
         // 2. Chuyển trạng thái sang PUBLISHED tuân thủ máy trạng thái
         // (DocumentStateMachine)
@@ -1701,6 +1732,7 @@ public class DocumentServiceImpl implements DocumentServicePort {
                 .sourceUrl(doc.getSourceUrl())
                 .structureWarning(structureWarning(doc, version))
                 .missingHeadings(missingHeadings(doc, version))
+                .isFrozen(Boolean.TRUE.equals(doc.getIsFrozen()))
                 .build();
     }
 

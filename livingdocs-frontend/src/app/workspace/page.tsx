@@ -251,6 +251,7 @@ function WorkspaceContent() {
   const [repoId, setRepoId] = useState<number>(1);
   const [collectionId, setCollectionId] = useState<number>(1);
   const [status, setStatus] = useState<DocumentStatus>("DRAFT");
+  const [isFrozen, setIsFrozen] = useState(false);
   const [currentVersion, setCurrentVersion] = useState(1);
   const [sourceType, setSourceType] = useState<string>("MANUAL");
   const [canonicalLoading, setCanonicalLoading] = useState(false);
@@ -444,6 +445,7 @@ function WorkspaceContent() {
     if (doc.collectionId) setCollectionId(doc.collectionId);
     setTargetPath(doc.targetPath || "");
     setStatus(doc.status);
+    setIsFrozen(Boolean(doc.isFrozen));
     setCurrentVersion(doc.currentVersion);
     setSourceType(doc.sourceType || "MANUAL");
     setContent(doc.latestVersion?.content || "");
@@ -491,6 +493,7 @@ function WorkspaceContent() {
           }
         } else {
           setDocId(null);
+          setIsFrozen(false);
           setTitle("");
           setContent("");
           setTargetPath("");
@@ -1188,7 +1191,7 @@ function WorkspaceContent() {
             <button
               type="button"
               onClick={handleSave}
-              disabled={isSaving || !docId}
+              disabled={isSaving || !docId || isFrozen}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -1200,20 +1203,20 @@ function WorkspaceContent() {
                 border: "none",
                 backgroundColor: "#2563eb",
                 color: "#ffffff",
-                cursor: !docId ? "not-allowed" : "pointer",
-                opacity: !docId ? 0.55 : 1,
+                cursor: !docId || isFrozen ? "not-allowed" : "pointer",
+                opacity: !docId || isFrozen ? 0.55 : 1,
                 boxShadow: "0 2px 4px rgba(37, 99, 235, 0.25)",
               }}
             >
               <Save size={14} />
-              <span>{isSaving ? "Đang lưu..." : "Lưu"}</span>
+              <span>{isFrozen ? "Đã đóng băng" : isSaving ? "Đang lưu..." : "Lưu"}</span>
             </button>
 
             {/* Gửi duyệt */}
             <button
               type="button"
               onClick={handleSubmitReview}
-              disabled={isSubmitting || !docId}
+              disabled={isSubmitting || !docId || isFrozen}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -1225,8 +1228,8 @@ function WorkspaceContent() {
                 border: "none",
                 backgroundColor: "#059669",
                 color: "#ffffff",
-                cursor: !docId ? "not-allowed" : "pointer",
-                opacity: !docId ? 0.6 : 1,
+                cursor: !docId || isFrozen ? "not-allowed" : "pointer",
+                opacity: !docId || isFrozen ? 0.6 : 1,
               }}
             >
               <Send size={14} />

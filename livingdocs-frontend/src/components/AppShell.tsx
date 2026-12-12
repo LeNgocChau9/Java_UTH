@@ -90,6 +90,7 @@ import { useSession } from "@/hooks/useSession";
 import { useRouter } from "next/navigation";
 import { templateService, type DriftAlertNotificationItem } from "@/services/templateService";
 import { notificationService, type NotificationItem } from "@/services/notificationService";
+import { repoService, type GitHubConnectionStatusItem } from "@/services/repoService";
 import { listEnterprises } from "@/services/adminService";
 import { getAdminEnterpriseScope, setAdminEnterpriseScope } from "@/services/apiClient";
 import type { EnterpriseItem } from "@/types/auth";
@@ -580,6 +581,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Modal xem chi tiết hồ sơ người dùng & Chuyển nhanh tài khoản
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [showGitHubModal, setShowGitHubModal] = useState(false);
+  const [groupGithubConn, setGroupGithubConn] = useState<GitHubConnectionStatusItem | null>(null);
+  const [dismissedConnId, setDismissedConnId] = useState<number | null>(null);
+  const [showPatInputInModal, setShowPatInputInModal] = useState(false);
+  const [patTokenInput, setPatTokenInput] = useState("");
+  const [patSubmitting, setPatSubmitting] = useState(false);
+  const [confirmUnlinkGroup, setConfirmUnlinkGroup] = useState(false);
+  const [unlinkingGroup, setUnlinkingGroup] = useState(false);
+  const [githubModalMsg, setGithubModalMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showSwitchAccountModal, setShowSwitchAccountModal] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>([]);
   const [switchEmail, setSwitchEmail] = useState("");
@@ -748,6 +757,138 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.location.reload();
     }
   };
+
+  const canManageGroupGithub =
+    roleSet.has("ADMIN") || roleSet.has("MANAGER") || roleSet.has("TECH_LEAD");
+  const activeWorkspaceId =
+    adminScopeId ?? getAdminEnterpriseScope() ?? effectiveUserEnterpriseId ?? undefined;
+
+  const loadGroupGithubConn = useCallback(async () => {
+    if (!ready || !signedIn || isUnassignedNonAdmin) {
+      setGroupGithubConn(null);
+      return;
+    }
+    try {
+      const list = await repoService.getConnections(activeWorkspaceId);
+      const picked =
+        list.find((c) => !c.valid) ??
+        list[0] ??
+        null;
+      setGroupGithubConn(picked);
+      if (picked && typeof window !== "undefined") {
+        const dismissed =
+          window.sessionStorage.getItem(`ld_gh_token_alert_dismissed_${picked.connectionId}`) === "1";
+        setDismissedConnId(dismissed && !picked.valid ? picked.connectionId : null);
+      } else {
+        setDismissedConnId(null);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }, [ready, signedIn, isUnassignedNonAdmin, activeWorkspaceId]);
+
+  useEffect(() => {
+    void loadGroupGithubConn();
+    const onChanged = () => {
+      void loadGroupGithubConn();
+    };
+    const onOpenModal = () => {
+      setGithubModalMsg(null);
+      setConfirmUnlinkGroup(false);
+      setShowGitHubModal(true);
+      void loadGroupGithubConn();
+    };
+    window.addEventListener("livingdocs:github_connection_changed", onChanged);
+    window.addEventListener("livingdocs:open_github_modal", onOpenModal);
+    return () => {
+      window.removeEventListener("livingdocs:github_connection_changed", onChanged);
+      window.removeEventListener("livingdocs:open_github_modal", onOpenModal);
+    };
+  }, [loadGroupGithubConn]);
+
+  const startGithubOAuthLink = (forceLogin: boolean) => {
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("livingdocs_access_token") ||
+          localStorage.getItem("ld_access_token") ||
+          ""
+        : "";
+    const target = typeof window !== "undefined" ? window.location.pathname : "/dashboard";
+    const forceQuery = forceLogin ? "&forceLogin=true" : "";
+    window.location.assign(
+      `/api/auth/github?mode=link${forceQuery}&redirect=${encodeURIComponent(target)}&token=${encodeURIComponent(token)}`
+    );
+  };
+
+  const handleDismissGlobalTokenAlert = () => {
+    if (!groupGithubConn) return;
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem(`ld_gh_token_alert_dismissed_${groupGithubConn.connectionId}`, "1");
+    }
+    setDismissedConnId(groupGithubConn.connectionId);
+  };
+
+  const handleUnlinkGroupGithub = async () => {
+    try {
+      setUnlinkingGroup(true);
+      setGithubModalMsg(null);
+      await repoService.unlinkGroupGithub(activeWorkspaceId);
+      setConfirmUnlinkGroup(false);
+      setGroupGithubConn(null);
+      setGithubModalMsg({
+        ok: true,
+        text: "Đã hủy liên kết GitHub cũ của nhóm và đóng băng toàn bộ tài liệu liên quan. Bạn có thể kết nối tài khoản GitHub mới ngay bên dưới.",
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("livingdocs:github_connection_changed"));
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể hủy liên kết GitHub của nhóm.";
+      setGithubModalMsg({ ok: false, text: msg });
+    } finally {
+      setUnlinkingGroup(false);
+    }
+  };
+
+  const handleSavePatToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!patTokenInput.trim()) {
+      setGithubModalMsg({ ok: false, text: "Vui lòng nhập Personal Access Token GitHub." });
+      return;
+    }
+    try {
+      setPatSubmitting(true);
+      setGithubModalMsg(null);
+      const updated = await repoService.connectGroupPat(patTokenInput.trim(), activeWorkspaceId);
+      setGroupGithubConn(updated);
+      setPatTokenInput("");
+      setShowPatInputInModal(false);
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(`ld_gh_token_alert_dismissed_${updated.connectionId}`);
+        window.dispatchEvent(new CustomEvent("livingdocs:github_connection_changed"));
+      }
+      setDismissedConnId(null);
+      setGithubModalMsg({
+        ok: true,
+        text: `Đã cập nhật kết nối GitHub nhóm @${updated.githubUsername} bằng Personal Access Token.`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Token GitHub không hợp lệ hoặc đã hết hạn.";
+      setGithubModalMsg({ ok: false, text: msg });
+    } finally {
+      setPatSubmitting(false);
+    }
+  };
+
+  const isGroupConnOwner =
+    Boolean(groupGithubConn) &&
+    user?.userId != null &&
+    groupGithubConn?.userId === user.userId;
+  const showGlobalGithubTokenBanner =
+    !isUnassignedNonAdmin &&
+    Boolean(groupGithubConn) &&
+    groupGithubConn?.valid === false &&
+    dismissedConnId !== groupGithubConn?.connectionId;
 
   const sections: { title: string; role: AppRole; items: NavItem[] }[] = [
     {
@@ -1774,6 +1915,109 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             </div>
           )}
+          {showGlobalGithubTokenBanner && groupGithubConn && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 10,
+                padding: "9px 16px",
+                background: "#fffbeb",
+                borderBottom: "1px solid #fde68a",
+                color: "#78350f",
+                fontSize: 12.5,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <AlertTriangle size={15} style={{ flexShrink: 0, color: "#d97706" }} />
+                <span>
+                  {isGroupConnOwner || canManageGroupGithub
+                    ? `Phiên GitHub của nhóm (@${groupGithubConn.githubUsername}) đã hết hạn hoặc bị thu hồi. Bạn có muốn gia hạn phiên làm việc để lấy token mới không?`
+                    : `Kết nối GitHub của nhóm (@${groupGithubConn.githubUsername}) hiện đang ở trạng thái Không có token. Bạn vẫn có thể xem các dữ liệu đã lưu bình thường.`}
+                </span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                {(isGroupConnOwner || canManageGroupGithub) ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => startGithubOAuthLink(false)}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #087f5b",
+                        background: "#087f5b",
+                        color: "#ffffff",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Có, gia hạn ngay
+                    </button>
+                    {canManageGroupGithub && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowPatInputInModal(true);
+                          setConfirmUnlinkGroup(false);
+                          setGithubModalMsg(null);
+                          setShowGitHubModal(true);
+                        }}
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: 6,
+                          border: "1px solid #d97706",
+                          background: "#ffffff",
+                          color: "#92400e",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Nhập PAT vĩnh viễn
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDismissGlobalTokenAlert}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #e2e8f0",
+                        background: "#ffffff",
+                        color: "#475569",
+                        fontSize: 12,
+                        fontWeight: 500,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Từ chối
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleDismissGlobalTokenAlert}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: 6,
+                      border: "1px solid #e2e8f0",
+                      background: "#ffffff",
+                      color: "#475569",
+                      fontSize: 12,
+                      fontWeight: 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Đã hiểu
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {children}
         </main>
       </div>
@@ -2221,20 +2465,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <span style={{ fontSize: 11, color: "#64748b", fontWeight: 500, display: "block" }}>
-                        Tài khoản GitHub
+                        GitHub của nhóm
                       </span>
                       <span style={{ fontSize: 13, color: "#0f172a", fontWeight: 600 }}>
-                        {user?.githubUsername ? `@${user.githubUsername}` : "Chưa liên kết"}
+                        {groupGithubConn?.githubUsername
+                          ? `@${groupGithubConn.githubUsername}`
+                          : user?.githubUsername
+                          ? `@${user.githubUsername}`
+                          : "Chưa liên kết"}
                       </span>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowGitHubModal(true)}
+                    onClick={() => {
+                      setGithubModalMsg(null);
+                      setConfirmUnlinkGroup(false);
+                      setShowGitHubModal(true);
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-[6px] border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
-                    title="Bấm để đổi hoặc liên kết tài khoản GitHub"
+                    title="Xem hoặc quản lý liên kết GitHub của nhóm"
                   >
-                    {user?.githubUsername ? "Đổi tài khoản" : "Liên kết ngay"}
+                    {groupGithubConn?.githubUsername
+                      ? canManageGroupGithub
+                        ? "Quản lý"
+                        : "Chi tiết"
+                      : "Liên kết ngay"}
                   </button>
                 </div>
 
@@ -2532,19 +2788,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </svg>
                     <div>
                       <p style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", margin: 0 }}>
-                        {user?.githubUsername ? `@${user.githubUsername}` : "Chưa liên kết tài khoản GitHub"}
+                        {groupGithubConn?.githubUsername
+                          ? `@${groupGithubConn.githubUsername}`
+                          : "Nhóm chưa liên kết GitHub"}
                       </p>
                       <p style={{ fontSize: 11, color: "#64748b", margin: 0 }}>
-                        {user?.githubUsername ? "Tài khoản GitHub đang kết nối để đồng bộ kho lưu trữ" : "Liên kết để quét repo và nhận diện sai lệch tài liệu"}
+                        {groupGithubConn?.githubUsername
+                          ? groupGithubConn.valid
+                            ? "GitHub dùng chung của nhóm đang kết nối"
+                            : "Đang ở trạng thái Không có token"
+                          : "Liên kết GitHub cho nhóm để đồng bộ kho lưu trữ"}
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowGitHubModal(true)}
+                    onClick={() => {
+                      setGithubModalMsg(null);
+                      setConfirmUnlinkGroup(false);
+                      setShowGitHubModal(true);
+                    }}
                     className="inline-flex items-center gap-1 rounded-[6px] bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
                   >
-                    {user?.githubUsername ? "Đổi tài khoản" : "Liên kết GitHub"}
+                    {groupGithubConn?.githubUsername
+                      ? canManageGroupGithub
+                        ? "Quản lý GitHub"
+                        : "Xem liên kết"
+                      : "Liên kết GitHub"}
                   </button>
                 </div>
               </div>
@@ -2731,14 +3001,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
               <div>
                 <h3 style={{ fontSize: 17, fontWeight: 700, color: "#0f172a", margin: 0 }}>
-                  {user?.githubUsername ? "Đổi tài khoản GitHub liên kết" : "Liên kết tài khoản GitHub"}
+                  {groupGithubConn?.githubUsername
+                    ? "Liên kết GitHub của nhóm"
+                    : "Liên kết GitHub cho nhóm"}
                 </h3>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 12, color: "#64748b" }}>Trạng thái:</span>
-                  {user?.githubUsername ? (
-                    <span style={{ fontSize: 11, fontWeight: 600, color: "#047857", background: "#ecfdf5", padding: "1px 8px", borderRadius: 12, border: "1px solid #a7f3d0" }}>
-                      Đang liên kết @{user.githubUsername}
-                    </span>
+                  {groupGithubConn?.githubUsername ? (
+                    <>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: "#047857", background: "#ecfdf5", padding: "1px 8px", borderRadius: 12, border: "1px solid #a7f3d0" }}>
+                        @{groupGithubConn.githubUsername}
+                      </span>
+                      {!groupGithubConn.valid && (
+                        <span style={{ fontSize: 11, fontWeight: 600, color: "#475569", background: "#f1f5f9", padding: "1px 8px", borderRadius: 12, border: "1px solid #cbd5e1" }}>
+                          Không có token
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <span style={{ fontSize: 11, fontWeight: 600, color: "#b45309", background: "#fffbeb", padding: "1px 8px", borderRadius: 12, border: "1px solid #fde68a" }}>
                       Chưa liên kết
@@ -2748,50 +3027,162 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            {user?.githubUsername ? (
-              /* Trường hợp ĐÃ LIÊN KẾT: Hướng dẫn đổi sang tài khoản khác */
+            {githubModalMsg && (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  marginBottom: 14,
+                  fontSize: 12.5,
+                  background: githubModalMsg.ok ? "#ecfdf5" : "#fef2f2",
+                  border: `1px solid ${githubModalMsg.ok ? "#a7f3d0" : "#fecaca"}`,
+                  color: githubModalMsg.ok ? "#065f46" : "#991b1b",
+                }}
+              >
+                {githubModalMsg.text}
+              </div>
+            )}
+
+            {groupGithubConn?.githubUsername ? (
               <>
                 <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14, marginBottom: 16 }}>
                   <p style={{ fontSize: 13, color: "#334155", margin: 0, lineHeight: 1.5 }}>
-                    Tài khoản của bạn hiện đang liên kết với GitHub <strong>@{user.githubUsername}</strong>.
+                    GitHub đang liên kết của nhóm: <strong>@{groupGithubConn.githubUsername}</strong>. Toàn bộ thành viên trong nhóm dùng chung kết nối này để đồng bộ kho lưu trữ và tài liệu.
                   </p>
-                  <div style={{ marginTop: 8, padding: "8px 10px", background: "#fef3c7", border: "1px solid #fde68a", borderRadius: 6 }}>
-                    <p style={{ fontSize: 12, color: "#92400e", margin: 0, lineHeight: 1.5 }}>
-                      ⚠️ <strong>Lưu ý:</strong> Nếu muốn đổi sang tài khoản GitHub khác, hãy đảm bảo bạn đã đăng nhập tài khoản mới đó trên <strong>github.com</strong> trước (tránh việc GitHub tự nhận diện phiên cũ).
+                  {!canManageGroupGithub && (
+                    <p style={{ fontSize: 12, color: "#64748b", margin: "8px 0 0", lineHeight: 1.5 }}>
+                      Chỉ Quản trị viên, Quản lý hoặc Trưởng nhóm kỹ thuật mới có quyền hủy liên kết hoặc đổi sang tài khoản GitHub khác.
                     </p>
-                  </div>
+                  )}
                 </div>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  <a
-                    href="https://github.com/login"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="ld-btn ld-btn-secondary w-full"
-                    style={{ fontSize: 13, padding: "9px 16px", justifyContent: "center", gap: 8 }}
-                  >
-                    <ExternalLink size={15} />
-                    Mở github.com để chuyển tài khoản
-                  </a>
+                {canManageGroupGithub && showPatInputInModal && (
+                  <form onSubmit={handleSavePatToken} style={{ marginBottom: 16, padding: 12, borderRadius: 10, background: "#f8fafc", border: "1px solid #cbd5e1" }}>
+                    <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#0f172a", marginBottom: 6 }}>
+                      Personal Access Token GitHub không thời hạn
+                    </label>
+                    <input
+                      type="password"
+                      value={patTokenInput}
+                      onChange={(e) => setPatTokenInput(e.target.value)}
+                      placeholder="ghp_... hoặc github_pat_..."
+                      style={{
+                        width: "100%",
+                        padding: "8px 10px",
+                        fontSize: 12.5,
+                        borderRadius: 6,
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        marginBottom: 8,
+                      }}
+                    />
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="submit"
+                        disabled={patSubmitting}
+                        className="ld-btn ld-btn-primary"
+                        style={{ flex: 1, justifyContent: "center", fontSize: 12, padding: "7px 12px" }}
+                      >
+                        {patSubmitting ? "Đang xác thực..." : "Lưu Token cho nhóm"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowPatInputInModal(false);
+                          setPatTokenInput("");
+                        }}
+                        className="ld-btn ld-btn-ghost"
+                        style={{ fontSize: 12, padding: "7px 12px" }}
+                      >
+                        Đóng
+                      </button>
+                    </div>
+                  </form>
+                )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const token =
-                        typeof window !== "undefined"
-                          ? localStorage.getItem("livingdocs_access_token") ||
-                          localStorage.getItem("ld_access_token") ||
-                          ""
-                          : "";
-                      const target = typeof window !== "undefined" ? window.location.pathname : "/dashboard";
-                      window.location.assign(`/api/auth/github?mode=link&redirect=${encodeURIComponent(target)}&token=${encodeURIComponent(token)}`);
-                    }}
-                    className="ld-btn ld-btn-primary w-full"
-                    style={{ fontSize: 13, padding: "9px 16px", justifyContent: "center", gap: 8 }}
-                  >
-                    <Check size={16} />
-                    Tiếp tục xác thực & Đổi tài khoản
-                  </button>
+                {canManageGroupGithub && confirmUnlinkGroup && (
+                  <div style={{ marginBottom: 16, padding: 12, borderRadius: 10, background: "#fffbeb", border: "1px solid #fcd34d" }}>
+                    <p style={{ fontSize: 12.5, fontWeight: 600, color: "#92400e", margin: "0 0 6px" }}>
+                      Xác nhận hủy liên kết GitHub của nhóm
+                    </p>
+                    <p style={{ fontSize: 12, color: "#78350f", margin: "0 0 10px", lineHeight: 1.5 }}>
+                      Cả nhóm sẽ bị ngắt kết nối khỏi @{groupGithubConn.githubUsername} và toàn bộ tài liệu thuộc các kho lưu trữ cũ sẽ bị đóng băng chỉ để xem lịch sử. Bạn có chắc chắn muốn tiếp tục không?
+                    </p>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        disabled={unlinkingGroup}
+                        onClick={handleUnlinkGroupGithub}
+                        style={{
+                          flex: 1,
+                          padding: "7px 12px",
+                          borderRadius: 6,
+                          border: "none",
+                          background: "#b45309",
+                          color: "#ffffff",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {unlinkingGroup ? "Đang hủy liên kết..." : "Xác nhận hủy liên kết & Đóng băng tài liệu"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmUnlinkGroup(false)}
+                        className="ld-btn ld-btn-ghost"
+                        style={{ fontSize: 12, padding: "7px 12px" }}
+                      >
+                        Quay lại
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {(isGroupConnOwner || canManageGroupGithub) && (
+                    <button
+                      type="button"
+                      onClick={() => startGithubOAuthLink(false)}
+                      className="ld-btn ld-btn-primary w-full"
+                      style={{ fontSize: 13, padding: "9px 16px", justifyContent: "center", gap: 8 }}
+                    >
+                      <RefreshCw size={15} />
+                      Gia hạn phiên @{groupGithubConn.githubUsername}
+                    </button>
+                  )}
+
+                  {canManageGroupGithub && !showPatInputInModal && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPatInputInModal(true)}
+                      className="ld-btn ld-btn-secondary w-full"
+                      style={{ fontSize: 12.5, padding: "8px 14px", justifyContent: "center", gap: 8 }}
+                    >
+                      <KeyRound size={14} />
+                      Dùng Personal Access Token không thời hạn
+                    </button>
+                  )}
+
+                  {canManageGroupGithub && !confirmUnlinkGroup && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnlinkGroup(true)}
+                      style={{
+                        width: "100%",
+                        padding: "8px 14px",
+                        borderRadius: 8,
+                        border: "1px solid #fecaca",
+                        background: "#fef2f2",
+                        color: "#b91c1c",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Hủy liên kết & Đổi GitHub mới
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2799,40 +3190,68 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className="ld-btn ld-btn-ghost w-full"
                     style={{ fontSize: 12, padding: "6px 12px", justifyContent: "center", color: "#64748b" }}
                   >
-                    Hủy bỏ
+                    Đóng
                   </button>
                 </div>
               </>
             ) : (
-              /* Trường hợp CHƯA LIÊN KẾT: Giao diện liên kết tài khoản cho người dùng mới */
               <>
                 <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14, marginBottom: 16 }}>
                   <p style={{ fontSize: 13, color: "#334155", margin: 0, fontWeight: 600 }}>
-                    Liên kết GitHub để mở khóa các tính năng:
+                    Liên kết 1 tài khoản GitHub cho toàn nhóm:
                   </p>
                   <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12, color: "#475569", lineHeight: 1.6 }}>
-                    <li>Đồng bộ kho mã nguồn vào LivingDocs</li>
+                    <li>Tự động nạp danh sách kho lưu trữ của GitHub này vào nhóm</li>
                     <li>Theo dõi Pull Request, Commit và phát hiện lệch tài liệu kỹ thuật</li>
-                    <li>Nhận cảnh báo tài liệu tự động qua GitHub Webhook</li>
+                    <li>Các thành viên trong nhóm dùng chung dữ liệu mà không ghi đè lẫn nhau</li>
                   </ul>
-                  <p style={{ fontSize: 12, color: "#64748b", margin: "10px 0 0" }}>
-                    Bấm nút bên dưới để chuyển sang GitHub cấp quyền liên kết cho tài khoản này.
-                  </p>
                 </div>
+
+                {canManageGroupGithub && showPatInputInModal && (
+                  <form onSubmit={handleSavePatToken} style={{ marginBottom: 14, padding: 12, borderRadius: 10, background: "#f8fafc", border: "1px solid #cbd5e1" }}>
+                    <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#0f172a", marginBottom: 6 }}>
+                      Personal Access Token GitHub không thời hạn
+                    </label>
+                    <input
+                      type="password"
+                      value={patTokenInput}
+                      onChange={(e) => setPatTokenInput(e.target.value)}
+                      placeholder="ghp_... hoặc github_pat_..."
+                      style={{
+                        width: "100%",
+                        padding: "8px 10px",
+                        fontSize: 12.5,
+                        borderRadius: 6,
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        marginBottom: 8,
+                      }}
+                    />
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="submit"
+                        disabled={patSubmitting}
+                        className="ld-btn ld-btn-primary"
+                        style={{ flex: 1, justifyContent: "center", fontSize: 12, padding: "7px 12px" }}
+                      >
+                        {patSubmitting ? "Đang xác thực..." : "Lưu Token cho nhóm"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowPatInputInModal(false)}
+                        className="ld-btn ld-btn-ghost"
+                        style={{ fontSize: 12, padding: "7px 12px" }}
+                      >
+                        Đóng
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   <button
                     type="button"
-                    onClick={() => {
-                      const token =
-                        typeof window !== "undefined"
-                          ? localStorage.getItem("livingdocs_access_token") ||
-                          localStorage.getItem("ld_access_token") ||
-                          ""
-                          : "";
-                      const target = typeof window !== "undefined" ? window.location.pathname : "/dashboard";
-                      window.location.assign(`/api/auth/github?mode=link&redirect=${encodeURIComponent(target)}&token=${encodeURIComponent(token)}`);
-                    }}
+                    onClick={() => startGithubOAuthLink(true)}
                     className="ld-btn ld-btn-primary w-full"
                     style={{
                       fontSize: 13,
@@ -2846,8 +3265,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
                       <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
                     </svg>
-                    Liên kết với tài khoản GitHub ngay
+                    Liên kết GitHub cho nhóm ngay
                   </button>
+
+                  {canManageGroupGithub && !showPatInputInModal && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPatInputInModal(true)}
+                      className="ld-btn ld-btn-secondary w-full"
+                      style={{ fontSize: 12.5, padding: "8px 14px", justifyContent: "center", gap: 8 }}
+                    >
+                      <KeyRound size={14} />
+                      Hoặc nhập Personal Access Token
+                    </button>
+                  )}
 
                   <button
                     type="button"

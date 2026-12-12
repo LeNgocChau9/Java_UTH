@@ -195,6 +195,7 @@ function EditorContent() {
   const [repoId, setRepoId] = useState<number>(1);
   const [collectionId, setCollectionId] = useState<number | null>(null);
   const [status, setStatus] = useState<DocumentStatus>("DRAFT");
+  const [isFrozen, setIsFrozen] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<number>(1);
   const [latestHash, setLatestHash] = useState<string>("");
 
@@ -700,6 +701,7 @@ function EditorContent() {
         setRepoId(doc.repoId);
         setCollectionId(doc.collectionId || null);
         setStatus(doc.status);
+        setIsFrozen(Boolean(doc.isFrozen));
         setCurrentVersion(doc.currentVersion);
         if (doc.latestVersion) {
           setContent(doc.latestVersion.content || "");
@@ -1147,6 +1149,22 @@ function EditorContent() {
               {" · v" + currentVersion}
             </span>
 
+            {isFrozen && (
+              <span
+                className="ld-badge"
+                style={{
+                  background: "#f1f5f9",
+                  color: "#475569",
+                  border: "1px solid #cbd5e1",
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+                title="Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết"
+              >
+                Đã đóng băng
+              </span>
+            )}
+
             {/* NÚT XEM LỊCH SỬ & SO SÁNH DIFF */}
             {docId && (
               <Link
@@ -1250,7 +1268,7 @@ function EditorContent() {
               <button
                 type="button"
                 onClick={() => setShowPublishGitHubModal(true)}
-                disabled={saving || publishingGitHub}
+                disabled={saving || publishingGitHub || isFrozen}
                 className="ld-btn ld-btn-ghost"
                 style={{ color: "#0f172a", fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 5 }}
                 title="Xuất bản tài liệu hiện tại lên GitHub repository"
@@ -1264,7 +1282,7 @@ function EditorContent() {
             <button
               type="button"
               onClick={handleSaveDraft}
-              disabled={saving || submittingReview}
+              disabled={saving || submittingReview || isFrozen}
               className="ld-btn ld-btn-secondary"
               title="Lưu bản nháp"
             >
@@ -1310,7 +1328,7 @@ function EditorContent() {
             <button
               type="button"
               onClick={() => setShowConfirmReview(true)}
-              disabled={saving || submittingReview || status === "UNDER_REVIEW_STAFF"}
+              disabled={saving || submittingReview || status === "UNDER_REVIEW_STAFF" || isFrozen}
               className="ld-btn ld-btn-primary"
               style={{
                 boxShadow: "0 2px 6px rgba(8, 127, 91, 0.25)",

@@ -410,6 +410,9 @@ public class DatabaseSchemaBootstrap implements ApplicationRunner {
     }
 
     private void bootstrapMultiTenantAndApprovalSchema() {
+        execQuietly("ALTER TABLE documents ADD COLUMN IF NOT EXISTS is_frozen BOOLEAN NOT NULL DEFAULT FALSE");
+        execQuietly("ALTER TABLE repositories ALTER COLUMN connection_id DROP NOT NULL");
+
         // 1. Columns on users (approval gate + 0..1 enterprise/workspace + authoritative role_id + GitHub identity)
         execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_id BIGINT");
         execQuietly("ALTER TABLE users ADD COLUMN IF NOT EXISTS role_id BIGINT");

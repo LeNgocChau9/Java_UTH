@@ -53,6 +53,10 @@ public class DocumentEntity {
     @Builder.Default
     private Integer currentVersion = 1;
 
+    @Column(name = "is_frozen")
+    @Builder.Default
+    private Boolean isFrozen = false;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;

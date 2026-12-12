@@ -63,4 +63,7 @@ public class DocumentDetailResponse {
 
     @Schema(description = "Các đề mục bắt buộc còn thiếu")
     private List<String> missingHeadings;
+
+    @Schema(description = "true nếu tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết")
+    private Boolean isFrozen;
 }

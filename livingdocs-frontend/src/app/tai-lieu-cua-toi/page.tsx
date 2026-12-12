@@ -1587,6 +1587,24 @@ function DocumentListPageContent() {
                       {statusMeta.label}
                     </span>
 
+                    {doc.isFrozen && (
+                      <span
+                        className="ld-badge"
+                        style={{
+                          background: "#f1f5f9",
+                          color: "#475569",
+                          border: "1px solid #cbd5e1",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontWeight: 600,
+                        }}
+                        title="Kho GitHub cũ của nhóm đã hủy liên kết, tài liệu chỉ được xem lịch sử"
+                      >
+                        Đã đóng băng
+                      </span>
+                    )}
+
                     {/* Huy hiệu Loại mẫu tài liệu (Template) */}
                     {doc.templateId && templateMap.get(doc.templateId) && (
                       <span
@@ -1831,7 +1849,7 @@ function DocumentListPageContent() {
                   )}
 
                   {/* Nút Gửi review nhanh nếu đang DRAFT */}
-                  {!isStaffOnly && doc.status === "DRAFT" && (
+                  {!isStaffOnly && doc.status === "DRAFT" && !doc.isFrozen && (
                     <button
                       type="button"
                       onClick={() => handleQuickSubmitReview(doc)}
@@ -1870,14 +1888,14 @@ function DocumentListPageContent() {
                       <Link
                         href={`/tai-lieu-cua-toi/editor?docId=${doc.docId}`}
                         className="ld-btn ld-btn-secondary ld-btn-sm"
-                        title="Mở trình soạn thảo Markdown Split-View"
+                        title={doc.isFrozen ? "Xem nội dung tài liệu đã đóng băng" : "Mở trình soạn thảo"}
                       >
                         <Edit3 size={13} />
-                        <span>Soạn thảo</span>
+                        <span>{doc.isFrozen ? "Chỉ xem" : "Soạn thảo"}</span>
                       </Link>
 
-                      {/* Nút Xóa (Chỉ cho phép xóa khi chưa PUBLISHED) */}
-                      {doc.status !== "PUBLISHED" && (
+                      {/* Nút Xóa (Chỉ cho phép xóa khi chưa PUBLISHED và chưa đóng băng) */}
+                      {doc.status !== "PUBLISHED" && !doc.isFrozen && (
                         <button
                           type="button"
                           onClick={() => setDocToDelete(doc)}

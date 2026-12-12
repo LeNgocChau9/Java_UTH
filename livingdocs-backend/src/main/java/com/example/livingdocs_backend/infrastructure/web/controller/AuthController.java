@@ -160,6 +160,7 @@ public class AuthController {
     public void githubAuthorize(@RequestParam(value = "redirect", required = false) String redirect,
                                 @RequestParam(value = "token", required = false) String token,
                                 @RequestParam(value = "mode", required = false) String mode,
+                                @RequestParam(value = "forceLogin", required = false) Boolean forceLogin,
                                 HttpServletRequest request,
                                 HttpServletResponse response) throws IOException {
         if (!gitHubOAuthClient.isConfigured()) {
@@ -195,7 +196,7 @@ public class AuthController {
             addCookie(response, "ld_oauth_link_user_id", "", 0);
         }
 
-        response.sendRedirect(gitHubOAuthClient.buildAuthorizeUrl(state));
+        response.sendRedirect(gitHubOAuthClient.buildAuthorizeUrl(state, Boolean.TRUE.equals(forceLogin)));
     }
 
     @GetMapping("/auth/github/callback")
@@ -269,28 +270,51 @@ public class AuthController {
                         }
                     }
 
-                    // 1. Lưu hoặc cập nhật kết nối GitHub trong đúng doanh nghiệp của tài khoản đang đăng nhập
-                    GitHubConnectionEntity conn =
-                            gitHubConnectionRepository.findByWorkspaceIdAndUserId(workspaceId, linkUserId)
-                                    .orElse(GitHubConnectionEntity.builder()
-                                            .workspaceId(workspaceId)
-                                            .userId(linkUserId)
-                                            .build());
+                    final Long targetWorkspaceId = workspaceId;
 
+                    // 1. Mỗi nhóm chỉ có 1 kết nối GitHub dùng chung
+                    java.util.Optional<GitHubConnectionEntity> existingWsConnOpt =
+                            gitHubConnectionRepository.findFirstByWorkspaceIdOrderByUpdatedAtDesc(targetWorkspaceId);
+                    boolean accountChanged = existingWsConnOpt.isPresent()
+                            && isDifferentGithubAccount(existingWsConnOpt.get(), identity);
+
+                    boolean canSwitchGroupGithub = currentUser.getRoles() != null && currentUser.getRoles().stream()
+                            .anyMatch(r -> r == com.example.livingdocs_backend.domain.model.RoleType.ROLE_ADMIN
+                                    || r == com.example.livingdocs_backend.domain.model.RoleType.ROLE_MANAGER
+                                    || r == com.example.livingdocs_backend.domain.model.RoleType.ROLE_TECH_LEAD);
+
+                    if (accountChanged && !canSwitchGroupGithub) {
+                        response.sendRedirect(gitHubOAuthProperties.getFrontendUrl() + "/kho-luu-tru?error=group_github_switch_forbidden");
+                        return;
+                    }
+
+                    if (accountChanged) {
+                        repositoryServicePort.unlinkGroupGithubConnection(targetWorkspaceId, linkUserId);
+                        existingWsConnOpt = java.util.Optional.empty();
+                    }
+
+                    GitHubConnectionEntity conn = existingWsConnOpt.orElseGet(() -> GitHubConnectionEntity.builder()
+                            .workspaceId(targetWorkspaceId)
+                            .userId(linkUserId)
+                            .createdAt(Instant.now())
+                            .build());
+
+                    conn.setUserId(linkUserId);
                     conn.setGithubUserId(identity.id());
                     conn.setGithubUsername(identity.login());
                     conn.setAccessTokenEncrypted(identity.accessToken() != null ? identity.accessToken() : "placeholder");
                     conn.setStatus("CONNECTED");
+                    conn.setTokenExpiresAt(null);
                     conn.setUpdatedAt(Instant.now());
                     conn = gitHubConnectionRepository.save(conn);
                     recordGitHubLink(linkUserId, conn);
 
-                    // 2. Chuyển quyền sở hữu repo và gỡ liên kết GitHub trùng lặp CHỈ trong CÙNG workspaceId
-                    reassignAndRemoveDuplicateConnections(workspaceId, linkUserId, conn, identity);
+                    // 2. Xóa các kết nối dư thừa khác trong cùng workspaceId nếu có (đảm bảo 1 nhóm = 1 GitHub)
+                    cleanupOtherWorkspaceConnections(targetWorkspaceId, conn);
 
                     // 3. Tự động kéo danh sách Repositories từ tài khoản GitHub vừa liên kết về đúng Workspace
-                    autoSyncGitHubRepositories(workspaceId, conn);
-                    int totalMissedCommits = syncAllWorkspaceRepositories(workspaceId, linkUserId);
+                    autoSyncGitHubRepositories(targetWorkspaceId, conn);
+                    int totalMissedCommits = syncAllWorkspaceRepositories(targetWorkspaceId, linkUserId, conn.getConnectionId());
 
                     // 4. Lưu danh tính GitHub & cập nhật avatar nếu chưa có
                     currentUser.setGithubUserId(identity.id());
@@ -339,19 +363,17 @@ public class AuthController {
                 if (workspaceId == null && isAdmin) {
                     workspaceId = 1L;
                 }
-                if (workspaceId != null) {
-                    GitHubConnectionEntity conn =
-                            gitHubConnectionRepository.findByWorkspaceIdAndUserId(workspaceId, userId)
-                                    .orElse(GitHubConnectionEntity.builder()
-                                            .workspaceId(workspaceId)
-                                            .userId(userId)
-                                            .build());
-
-                    conn.setGithubUserId(identity.id());
-                    conn.setGithubUsername(identity.login());
-                    conn.setAccessTokenEncrypted(identity.accessToken() != null ? identity.accessToken() : "placeholder");
-                    conn.setStatus("CONNECTED");
-                    conn.setUpdatedAt(Instant.now());
+                if (workspaceId != null && gitHubConnectionRepository.findByWorkspaceId(workspaceId).isEmpty()) {
+                    GitHubConnectionEntity conn = GitHubConnectionEntity.builder()
+                            .workspaceId(workspaceId)
+                            .userId(userId)
+                            .githubUserId(identity.id())
+                            .githubUsername(identity.login())
+                            .accessTokenEncrypted(identity.accessToken() != null ? identity.accessToken() : "placeholder")
+                            .status("CONNECTED")
+                            .createdAt(Instant.now())
+                            .updatedAt(Instant.now())
+                            .build();
                     conn = gitHubConnectionRepository.save(conn);
                     recordGitHubLink(userId, conn);
 
@@ -409,39 +431,38 @@ public class AuthController {
                 "Liên kết GitHub @" + conn.getGithubUsername());
     }
 
-    private void reassignAndRemoveDuplicateConnections(Long workspaceId,
-                                                       Long linkUserId,
-                                                       GitHubConnectionEntity activeConn,
-                                                       GitHubOAuthClient.GitHubIdentity identity) {
-        if (workspaceId == null) {
+    private boolean isDifferentGithubAccount(GitHubConnectionEntity existing, GitHubOAuthClient.GitHubIdentity identity) {
+        if (existing == null || identity == null) {
+            return false;
+        }
+        if (existing.getGithubUserId() != null && identity.id() != null) {
+            return !existing.getGithubUserId().equals(identity.id());
+        }
+        if (StringUtils.hasText(existing.getGithubUsername()) && StringUtils.hasText(identity.login())) {
+            return !existing.getGithubUsername().trim().equalsIgnoreCase(identity.login().trim());
+        }
+        return false;
+    }
+
+    private void cleanupOtherWorkspaceConnections(Long workspaceId, GitHubConnectionEntity activeConn) {
+        if (workspaceId == null || activeConn == null || activeConn.getConnectionId() == null) {
             return;
         }
         try {
-            if (identity.id() != null) {
-                for (var oldConn : gitHubConnectionRepository.findByGithubUserId(identity.id())) {
-                    if (workspaceId.equals(oldConn.getWorkspaceId()) && !linkUserId.equals(oldConn.getUserId())) {
-                        for (RepositoryEntity repo : repositoryRepository.findByConnectionId(oldConn.getConnectionId())) {
-                            if (workspaceId.equals(repo.getWorkspaceId())) {
-                                repo.setConnectionId(activeConn.getConnectionId());
-                                repositoryRepository.save(repo);
-                            }
-                        }
-                        gitHubConnectionRepository.delete(oldConn);
+            Long activeId = activeConn.getConnectionId();
+            List<GitHubConnectionEntity> stale = gitHubConnectionRepository.findByWorkspaceId(workspaceId).stream()
+                    .filter(c -> !activeId.equals(c.getConnectionId()))
+                    .toList();
+            if (!stale.isEmpty()) {
+                for (RepositoryEntity repo : repositoryRepository.findByWorkspaceId(workspaceId)) {
+                    if (repo.getConnectionId() != null && !activeId.equals(repo.getConnectionId())) {
+                        repo.setIsActive(false);
+                        repo.setConnectionId(null);
+                        repositoryRepository.save(repo);
                     }
                 }
-            }
-            if (identity.login() != null) {
-                for (var oldConn : gitHubConnectionRepository.findByGithubUsernameIgnoreCase(identity.login())) {
-                    if (workspaceId.equals(oldConn.getWorkspaceId()) && !linkUserId.equals(oldConn.getUserId())) {
-                        for (RepositoryEntity repo : repositoryRepository.findByConnectionId(oldConn.getConnectionId())) {
-                            if (workspaceId.equals(repo.getWorkspaceId())) {
-                                repo.setConnectionId(activeConn.getConnectionId());
-                                repositoryRepository.save(repo);
-                            }
-                        }
-                        gitHubConnectionRepository.delete(oldConn);
-                    }
-                }
+                repositoryRepository.flush();
+                gitHubConnectionRepository.deleteAll(stale);
             }
         } catch (Exception ignored) {
         }
@@ -472,6 +493,7 @@ public class AuthController {
 
                 if (existing != null) {
                     existing.setConnectionId(conn.getConnectionId());
+                    existing.setIsActive(true);
                     existing.setUpdatedAt(Instant.now());
                     repositoryRepository.save(existing);
                 } else {
@@ -538,10 +560,13 @@ public class AuthController {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    private int syncAllWorkspaceRepositories(Long workspaceId, Long userId) {
+    private int syncAllWorkspaceRepositories(Long workspaceId, Long userId, Long activeConnectionId) {
         int totalMissed = 0;
         try {
-            List<RepositoryEntity> repos = repositoryRepository.findByWorkspaceId(workspaceId);
+            List<RepositoryEntity> repos = repositoryRepository.findByWorkspaceId(workspaceId).stream()
+                    .filter(r -> Boolean.TRUE.equals(r.getIsActive()))
+                    .filter(r -> activeConnectionId == null || activeConnectionId.equals(r.getConnectionId()))
+                    .toList();
             for (RepositoryEntity repo : repos) {
                 try {
                     var res = repositoryServicePort.syncRepository(repo.getRepositoryId(), null, userId);

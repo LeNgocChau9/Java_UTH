@@ -24,7 +24,7 @@ public class RepositoryEntity {
     @Column(name = "workspace_id", nullable = false)
     private Long workspaceId;
 
-    @Column(name = "connection_id", nullable = false)
+    @Column(name = "connection_id")
     private Long connectionId;
 
     @Column(name = "github_repo_id", nullable = false)
