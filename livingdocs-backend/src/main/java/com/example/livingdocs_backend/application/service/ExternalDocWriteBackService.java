@@ -299,20 +299,24 @@ public class ExternalDocWriteBackService {
             payload.put("patches", cleanPatches);
             payload.put("fullText", stripMarkdownDocument(newMarkdown));
 
+            log.info("[ExternalWriteBack] Gửi {} patches tới Google Apps Script cho doc #{}", cleanPatches.size(), doc.getDocId());
             HttpResponse<String> resp = postJsonFollowingRedirects(webhookUrl, objectMapper.writeValueAsString(payload));
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                 String body = resp.body() != null ? resp.body().trim() : "";
-                if (body.startsWith("{")) {
-                    JsonNode json = objectMapper.readTree(body);
-                    if (json.has("ok") && !json.path("ok").asBoolean(true)) {
-                        return ExternalSyncOutcome.failed("GOOGLE_DOCS",
-                                "Google Apps Script báo lỗi: " + json.path("error").asText("Không rõ nguyên nhân"));
-                    }
-                    int applied = json.path("appliedCount").asInt(-1);
-                    if (applied >= 0) {
-                        return ExternalSyncOutcome.synced("GOOGLE_DOCS",
-                                "Đã tự động cập nhật Google Docs qua Apps Script (" + applied + " thay đổi).");
-                    }
+                if (!body.startsWith("{")) {
+                    log.warn("[ExternalWriteBack] Apps Script trả về non-JSON (HTTP {}): {}", resp.statusCode(), truncate(body, 250));
+                    return ExternalSyncOutcome.failed("GOOGLE_DOCS",
+                            "Google Apps Script không trả về JSON hợp lệ (có thể thiếu quyền hoặc lỗi trong script).");
+                }
+                JsonNode json = objectMapper.readTree(body);
+                if (json.has("ok") && !json.path("ok").asBoolean(true)) {
+                    return ExternalSyncOutcome.failed("GOOGLE_DOCS",
+                            "Google Apps Script báo lỗi: " + json.path("error").asText("Không rõ nguyên nhân"));
+                }
+                int applied = json.path("appliedCount").asInt(-1);
+                if (applied >= 0) {
+                    return ExternalSyncOutcome.synced("GOOGLE_DOCS",
+                            "Đã tự động cập nhật Google Docs qua Apps Script (" + applied + " thay đổi).");
                 }
                 return ExternalSyncOutcome.synced("GOOGLE_DOCS", "Đã tự động cập nhật nội dung lên Google Docs qua Apps Script.");
             }
