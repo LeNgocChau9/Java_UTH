@@ -135,7 +135,7 @@ export function WeeklyTrendChart({ items }: { items: DashboardTrendItem[] }) {
                 <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Chọn khoảng 4 tuần
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1 max-h-72 overflow-y-auto pr-0.5">
                   {windows.map((w) => {
                     const active = w.pageIndex === pageFromEnd;
                     return (

@@ -216,17 +216,7 @@ export const dashboardService = {
           };
         });
 
-        const firstActiveIdx = mapped.findIndex(
-          (item) =>
-            item.createdDocs > 0 ||
-            item.approvedDocs > 0 ||
-            item.driftAlerts > 0 ||
-            item.updatedDocs > 0
-        );
-        if (firstActiveIdx >= 0) {
-          return mapped.slice(firstActiveIdx);
-        }
-        return mapped.slice(-4);
+        return mapped;
       }
 
       return [];
