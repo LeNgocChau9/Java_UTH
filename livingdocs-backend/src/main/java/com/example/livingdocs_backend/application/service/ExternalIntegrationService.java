@@ -29,6 +29,7 @@ public class ExternalIntegrationService {
 
     public static final Long DEFAULT_WORKSPACE_ID = 1L;
     public static final List<String> CORE_WEBHOOK_PROVIDERS = List.of("SLACK", "DISCORD", "CUSTOM_WEBHOOK", "TELEGRAM");
+    public static final List<String> EXTERNAL_DOC_PROVIDERS = List.of("GOOGLE_DOCS", "CONFLUENCE");
     public static final List<String> DEFAULT_EVENTS = List.of(
             ExternalIntegrationWebhookDispatcher.EVENT_DRIFT_HIGH_CRITICAL,
             ExternalIntegrationWebhookDispatcher.EVENT_REVIEW_SUBMITTED,
@@ -45,6 +46,9 @@ public class ExternalIntegrationService {
 
     @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.security.TenantAccessService tenantAccessService;
+
+    @Autowired(required = false)
+    private ExternalDocWriteBackService externalDocWriteBackService;
 
     @Transactional(readOnly = true)
     public List<ExternalIntegrationDto> listIntegrations(Long workspaceId) {
@@ -66,7 +70,11 @@ public class ExternalIntegrationService {
             ExternalIntegrationEntity entity = byProvider.remove(core);
             result.add(entity != null ? toDto(entity) : defaultDto(core, wsId));
         }
-        // Bao gồm các provider mở rộng khác nếu đã được lưu trong CSDL (vd: CONFLUENCE, NOTION)
+        for (String docProvider : EXTERNAL_DOC_PROVIDERS) {
+            ExternalIntegrationEntity entity = byProvider.remove(docProvider);
+            result.add(entity != null ? toDto(entity) : defaultDto(docProvider, wsId));
+        }
+        // Bao gồm các provider mở rộng khác nếu đã được lưu trong CSDL (vd: NOTION)
         for (ExternalIntegrationEntity extra : byProvider.values()) {
             result.add(toDto(extra));
         }
@@ -225,6 +233,9 @@ public class ExternalIntegrationService {
         if ("TELEGRAM".equals(provider)) {
             return testTelegramConnection(request, storedCfg, testTitle, testSummary, fields);
         }
+        if ("GOOGLE_DOCS".equals(provider) || "CONFLUENCE".equals(provider)) {
+            return testExternalDocConnection(provider, request, storedCfg);
+        }
 
         String targetUrl = request.getWebhookUrl() != null ? request.getWebhookUrl().trim() : "";
         String secret = request.getSecret() != null ? request.getSecret().trim() : "";
@@ -279,6 +290,42 @@ public class ExternalIntegrationService {
                 .statusCode(result.statusCode())
                 .responseBody(result.responseBody())
                 .latencyMs(result.latencyMs())
+                .message(message)
+                .build();
+    }
+
+    private TestExternalIntegrationResponse testExternalDocConnection(
+            String provider,
+            TestExternalIntegrationRequest request,
+            Map<String, Object> storedCfg) {
+        if (externalDocWriteBackService == null) {
+            throw new IllegalStateException("ExternalDocWriteBackService chưa sẵn sàng.");
+        }
+        Map<String, Object> merged = new LinkedHashMap<>(storedCfg);
+        if (StringUtils.hasText(request.getWebhookUrl())) {
+            merged.put("webhookUrl", request.getWebhookUrl().trim());
+        }
+        if (StringUtils.hasText(request.getApiBaseUrl())) {
+            merged.put("apiBaseUrl", request.getApiBaseUrl().trim());
+        }
+        if (StringUtils.hasText(request.getSecret()) && !AiRuntimeConfigService.isMasked(request.getSecret().trim())) {
+            merged.put("secret", request.getSecret().trim());
+        }
+        if (StringUtils.hasText(request.getApiToken()) && !AiRuntimeConfigService.isMasked(request.getApiToken().trim())) {
+            merged.put("apiToken", request.getApiToken().trim());
+        }
+
+        long start = System.currentTimeMillis();
+        String message = "CONFLUENCE".equals(provider)
+                ? externalDocWriteBackService.testConfluenceConnection(merged)
+                : externalDocWriteBackService.testGoogleDocsWriteConnection(merged);
+        long elapsed = System.currentTimeMillis() - start;
+
+        return TestExternalIntegrationResponse.builder()
+                .success(true)
+                .provider(provider)
+                .statusCode(200)
+                .latencyMs(elapsed)
                 .message(message)
                 .build();
     }

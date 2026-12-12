@@ -380,7 +380,8 @@ public class GeminiDirectClient {
      */
     public Optional<String> rewriteDocSnippet(String currentDoc, String codeDiff, String entityName) {
         String systemPrompt = "Bạn là Senior Technical Writer chuyên về tài liệu sống (Living Documentation).\n"
-                + "Nhiệm vụ của bạn là phân tích đoạn code diff (thay đổi mã nguồn) và cập nhật lại bản thảo tài liệu kỹ thuật hiện tại sao cho phản ánh chính xác nhất logic mới, giữ nguyên định dạng Markdown và phong cách của tài liệu ban đầu.";
+                + "Nhiệm vụ của bạn là phân tích đoạn code diff (thay đổi mã nguồn) và cập nhật lại bản thảo tài liệu kỹ thuật hiện tại sao cho phản ánh chính xác nhất logic mới, giữ nguyên định dạng Markdown và phong cách của tài liệu ban đầu.\n"
+                + "QUY TẮC QUAN TRỌNG: Chỉ trả về thuần nội dung tài liệu Markdown sau khi cập nhật. Tuyệt đối không viết lời chào, không mở đầu kiểu 'Chào bạn...', không bọc khối ```markdown thừa thãi.";
 
         String userPrompt = "Tài liệu hiện tại:\n```markdown\n" + currentDoc + "\n```\n\n"
                 + "Mã nguồn thay đổi (Code Diff):\n```diff\n" + codeDiff + "\n```\n\n"

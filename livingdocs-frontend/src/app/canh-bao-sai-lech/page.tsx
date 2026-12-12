@@ -57,6 +57,8 @@ export interface DriftAlertItem {
   repositoryId?: number;
   docTitle: string;
   docPath: string;
+  docSourceType?: string;
+  docSourceUrl?: string;
   repo: string;
   classification: ClassificationType;
   pr?: {
@@ -285,6 +287,7 @@ function CanhBaoSaiLechContent() {
   const [statusFilter, setStatusFilter] = useState<"all" | "OPEN" | "RESOLVED" | "IGNORED">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
+  const [isBatchApproving, setIsBatchApproving] = useState<boolean>(false);
   const [generatingDraftId, setGeneratingDraftId] = useState<number | null>(null);
   const [ignoringId, setIgnoringId] = useState<number | null>(null);
   const [copiedCodeSide, setCopiedCodeSide] = useState<"old" | "new" | null>(null);
@@ -334,6 +337,7 @@ function CanhBaoSaiLechContent() {
     show: boolean;
     title: string;
     message: string;
+    showIntegrationLink?: boolean;
   }>({ show: false, title: "", message: "" });
 
   // Refs phục vụ cuộn đồng bộ 2 bên (Synchronized Scrolling)
@@ -555,6 +559,15 @@ function CanhBaoSaiLechContent() {
       return matchSeverity && matchClassification && matchStatus && matchSearch;
     });
   }, [alerts, severityFilter, classificationFilter, statusFilter, searchQuery]);
+
+  const actionableAlerts = useMemo(
+    () =>
+      filteredAlerts.filter((item) => {
+        const s = (item.status || "").toUpperCase();
+        return s === "OPEN" || s === "PENDING";
+      }),
+    [filteredAlerts]
+  );
 
   const selectedAlert = useMemo(() => {
     if (alerts.length === 0) return null;
@@ -817,6 +830,8 @@ function CanhBaoSaiLechContent() {
                 ? `Cảnh báo sai lệch ${realFilePath}`
                 : `Cảnh báo trôi dạt #${alertId}`),
             docPath: item.documentPath || realFilePath || "",
+            docSourceType: item.documentSourceType || item.sourceType || undefined,
+            docSourceUrl: item.documentSourceUrl || item.sourceUrl || undefined,
             repo: realRepo,
             classification: item.classification === "SIGNATURE" || item.changeType === "SIGNATURE"
               ? "SIGNATURE"
@@ -1003,16 +1018,26 @@ function CanhBaoSaiLechContent() {
     }
   };
 
-  // Hành động 1: Chấp nhận đề xuất (Tạo bản nháp mới & giải quyết cảnh báo)
+  // Hành động 1: Chấp nhận đề xuất (Tạo bản nháp mới nếu chưa có & giải quyết cảnh báo + đồng bộ tài liệu liên kết)
   const handleAcceptFix = async (alertItem: DriftAlertItem) => {
     setAcceptingId(alertItem.id);
     try {
-      const draftRes = await apiClient.post(`/api/drift-alerts/${alertItem.id}/auto-draft`);
-      let finalVersionId = draftRes?.data?.versionId || alertItem.documentId || 1;
+      let finalVersionId = alertItem.draftVersionId || alertItem.documentId || 1;
+      if (!alertItem.draftVersionId) {
+        const draftRes = await apiClient.post(`/api/drift-alerts/${alertItem.id}/auto-draft`);
+        finalVersionId = draftRes?.data?.versionId || finalVersionId;
+      }
+
+      let syncMessage = "";
+      let externalSynced = false;
+      let missingWriteConfig = false;
 
       if (canAcceptDraftDirectly) {
         const acceptRes = await apiClient.post(`/api/drift-alerts/${alertItem.id}/accept-draft`);
         finalVersionId = acceptRes?.data?.versionId || finalVersionId;
+        externalSynced = Boolean(acceptRes?.data?.externalSynced);
+        missingWriteConfig = acceptRes?.data?.externalSyncStatus === "MISSING_WRITE_CONFIG";
+        syncMessage = acceptRes?.data?.externalSyncMessage || "";
       } else {
         await apiClient.patch(`/api/drift-alerts/${alertItem.id}`, {
           action: "RESOLVE",
@@ -1034,20 +1059,58 @@ function CanhBaoSaiLechContent() {
 
       setSuccessToast({
         show: true,
-        title: canAcceptDraftDirectly
+        title: externalSynced
+          ? "Đã chấp nhận & Đồng bộ lên tài liệu gốc!"
+          : canAcceptDraftDirectly
           ? "Đã chấp nhận đề xuất & Tạo bản nháp mới!"
           : "Đã tạo bản nháp mới & Đẩy vào hàng đợi duyệt!",
-        message: `Đã áp dụng nội dung AI đề xuất cho "${alertItem.docTitle}". Cảnh báo #${alertItem.id} đã được đánh dấu RESOLVED.`,
+        message:
+          syncMessage ||
+          `Đã áp dụng nội dung AI đề xuất cho "${alertItem.docTitle}". Cảnh báo #${alertItem.id} đã được đánh dấu RESOLVED.`,
+        showIntegrationLink: missingWriteConfig,
       });
 
       setTimeout(() => {
         setSuccessToast((prev) => ({ ...prev, show: false }));
-      }, 5000);
+      }, 7000);
     } catch (err: any) {
       console.error("Lỗi khi giải quyết cảnh báo:", err);
       alert("Không thể tạo bản nháp / giải quyết cảnh báo: " + (err.response?.data?.message || err.message || "Lỗi hệ thống"));
     } finally {
       setAcceptingId(null);
+    }
+  };
+
+  // Duyệt hết tất cả cảnh báo đang mở theo bộ lọc hiện tại & đồng bộ ra tài liệu gốc
+  const handleBatchApprove = async () => {
+    if (actionableAlerts.length === 0 || isBatchApproving) return;
+    setIsBatchApproving(true);
+    try {
+      const res = await apiClient.post("/api/drift-alerts/batch-approve", {
+        repositoryId: selectedRepoId !== "all" ? Number(selectedRepoId) : null,
+        alertIds: actionableAlerts.map((a) => a.id),
+      });
+      const data = res.data || {};
+      await handleScan(selectedRepoId);
+
+      setSuccessToast({
+        show: true,
+        title: data.directAccepted
+          ? `Đã duyệt ${data.processedCount || 0}/${data.total || actionableAlerts.length} cảnh báo`
+          : `Đã tạo bản nháp hàng loạt cho ${data.processedCount || 0} cảnh báo`,
+        message:
+          data.message ||
+          "Đã xử lý hàng loạt tất cả cảnh báo đang chờ.",
+        showIntegrationLink: Number(data.missingConfigCount || 0) > 0,
+      });
+
+      setTimeout(() => {
+        setSuccessToast((prev) => ({ ...prev, show: false }));
+      }, 8000);
+    } catch (err: any) {
+      alert("Không thể duyệt hàng loạt: " + (err.response?.data?.message || err.message || "Lỗi hệ thống"));
+    } finally {
+      setIsBatchApproving(false);
     }
   };
 
@@ -1241,6 +1304,31 @@ function CanhBaoSaiLechContent() {
               />
               {isScanning ? "Đang quét..." : "Quét lại"}
             </button>
+            {actionableAlerts.length > 0 && (
+              <button
+                type="button"
+                onClick={handleBatchApprove}
+                disabled={isBatchApproving}
+                className="ld-btn ld-btn-primary ld-btn-sm"
+                style={{
+                  gap: 6,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  background: "#0f766e",
+                  color: "#ffffff",
+                  border: "1px solid #0d9488",
+                  cursor: isBatchApproving ? "not-allowed" : "pointer",
+                  opacity: isBatchApproving ? 0.75 : 1,
+                }}
+              >
+                {isBatchApproving ? (
+                  <RefreshCw size={14} className="animate-spin" style={{ animation: "spin 0.8s linear infinite" }} />
+                ) : (
+                  <CheckCircle2 size={14} />
+                )}
+                {isBatchApproving ? "Đang duyệt hết..." : `Duyệt hết (${actionableAlerts.length})`}
+              </button>
+            )}
             <a
               href="/tai-lieu-cua-toi"
               className="ld-btn ld-btn-primary ld-btn-sm"
@@ -1281,6 +1369,21 @@ function CanhBaoSaiLechContent() {
               <div>
                 <strong style={{ fontSize: 13, display: "block" }}>{successToast.title}</strong>
                 <span style={{ fontSize: 12, color: "#047857" }}>{successToast.message}</span>
+                {successToast.showIntegrationLink && (
+                  <a
+                    href="/cai-dat?tab=integrations"
+                    style={{
+                      display: "inline-block",
+                      marginLeft: 8,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: "#0f766e",
+                      textDecoration: "underline",
+                    }}
+                  >
+                    Cài đặt quyền ghi →
+                  </a>
+                )}
               </div>
             </div>
             <button
@@ -2213,9 +2316,56 @@ function CanhBaoSaiLechContent() {
                   >
                     {selectedAlert.docTitle}
                   </h2>
-                  <p style={{ fontSize: 12, color: "#64748b", margin: 0, fontFamily: "var(--font-mono)", overflowWrap: "anywhere", wordBreak: "break-word" }}>
-                    Đường dẫn: {selectedAlert.docPath}
-                  </p>
+                  {(() => {
+                    const isExternalSource =
+                      (selectedAlert.docSourceType === "GOOGLE_DOCS" || selectedAlert.docSourceType === "CONFLUENCE") &&
+                      Boolean(selectedAlert.docSourceUrl);
+                    if (isExternalSource) {
+                      const sourceLabel =
+                        selectedAlert.docSourceType === "CONFLUENCE" ? "Nguồn Confluence:" : "Nguồn Google Docs:";
+                      return (
+                        <p
+                          style={{
+                            fontSize: 12,
+                            color: "#64748b",
+                            margin: 0,
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            flexWrap: "wrap",
+                            overflowWrap: "anywhere",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          <span>{sourceLabel}</span>
+                          <a
+                            href={selectedAlert.docSourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              color: "#087f5b",
+                              fontWeight: 600,
+                              textDecoration: "underline",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              overflowWrap: "anywhere",
+                              wordBreak: "break-word",
+                            }}
+                          >
+                            {selectedAlert.docSourceUrl}
+                            <ExternalLink size={12} style={{ flexShrink: 0 }} />
+                          </a>
+                        </p>
+                      );
+                    }
+                    if (!selectedAlert.docPath) return null;
+                    return (
+                      <p style={{ fontSize: 12, color: "#64748b", margin: 0, fontFamily: "var(--font-mono)", overflowWrap: "anywhere", wordBreak: "break-word" }}>
+                        Tệp GitHub: {selectedAlert.docPath}
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 {/* 3 NÚT HÀNH ĐỘNG NHANH TRÊN HEADER: Chấp nhận đề xuất, Chỉnh sửa, Bỏ qua */}

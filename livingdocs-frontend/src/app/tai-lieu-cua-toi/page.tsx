@@ -1739,7 +1739,30 @@ function DocumentListPageContent() {
                       {repoName}
                     </span>
 
-                    {doc.targetPath && (
+                    {(doc.sourceType === "GOOGLE_DOCS" || doc.sourceType === "CONFLUENCE") && doc.sourceUrl ? (
+                      <a
+                        href={doc.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        title={doc.sourceUrl}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          color: "#087f5b",
+                          background: "#ecfdf5",
+                          padding: "1px 7px",
+                          borderRadius: 4,
+                          border: "1px solid #a7f3d0",
+                          fontWeight: 600,
+                          textDecoration: "none",
+                        }}
+                      >
+                        <ExternalLink size={11} />
+                        {doc.sourceType === "CONFLUENCE" ? "Nguồn Confluence" : "Nguồn Google Docs"}
+                      </a>
+                    ) : doc.targetPath ? (
                       <span
                         style={{
                           fontFamily: "var(--font-mono)",
@@ -1752,7 +1775,7 @@ function DocumentListPageContent() {
                       >
                         {highlightMatch(doc.targetPath, searchQuery)}
                       </span>
-                    )}
+                    ) : null}
 
                     <span style={{ color: "var(--color-text-disabled)" }}>
                       Cập nhật: {new Date(doc.updatedAt).toLocaleString("vi-VN")}

@@ -157,6 +157,50 @@ export default function CaiDatPage() {
     Record<string, { type: "success" | "error"; text: string }>
   >({});
   const [revealedWebhookFields, setRevealedWebhookFields] = useState<Record<string, boolean>>({});
+  const [copiedAppsScript, setCopiedAppsScript] = useState<boolean>(false);
+
+  const GOOGLE_APPS_SCRIPT_SNIPPET = `function doPost(e) {
+  var data = JSON.parse(e.postData.contents || "{}");
+  var SECRET = ""; // Điền mã bí mật giống trong LivingDocs nếu có
+  if (SECRET && data.secret !== SECRET) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: "Sai mã bí mật" }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  if (data.action === "PING") {
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, message: "PING OK" }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  var doc = data.docId ? DocumentApp.openById(data.docId) : DocumentApp.getActiveDocument();
+  var body = doc.getBody();
+  var applied = 0;
+  var patches = data.patches || [];
+  patches.forEach(function (p) {
+    var orig = (p.originalSnippet || "").trim();
+    var next = (p.suggestedContent || "").trim();
+    if (!next) return;
+    if (orig && orig.length >= 8) {
+      var escaped = orig.replace(new RegExp("[.*+?^\${}()|[\\]\\\\]", "g"), "\\\\$&");
+      var found = body.findText(escaped);
+      if (found) {
+        var el = found.getElement().asText();
+        el.deleteText(found.getStartOffset(), found.getEndOffsetInclusive());
+        el.insertText(found.getStartOffset(), next);
+        applied++;
+        return;
+      }
+    }
+    if (p.section) body.appendParagraph(p.section).setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    body.appendParagraph(next);
+    applied++;
+  });
+  if (patches.length === 0 && data.fullText) {
+    body.setText(data.fullText);
+    applied = 1;
+  }
+  doc.saveAndClose();
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, appliedCount: applied }))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
 
   // State Context AI Public (chỉ ADMIN)
   const [contextAiPublic, setContextAiPublic] = useState<string>("");
@@ -708,8 +752,9 @@ jobs:
     try {
       const saved = await externalIntegrationService.updateIntegration(item.provider, {
         enabled: item.enabled,
-        webhookUrl: item.provider === "TELEGRAM" ? "" : (item.webhookUrl?.trim() || ""),
+        webhookUrl: item.provider === "TELEGRAM" || item.provider === "CONFLUENCE" ? "" : (item.webhookUrl?.trim() || ""),
         channelName: item.channelName?.trim() || "",
+        apiBaseUrl: item.apiBaseUrl?.trim() || "",
         secret: item.secret?.trim() || undefined,
         apiToken: item.apiToken?.trim() || undefined,
         events: item.events,
@@ -755,6 +800,14 @@ jobs:
               provider: item.provider,
               apiToken: item.apiToken?.trim() || undefined,
               channelName: item.channelName?.trim() || "",
+            }
+          : item.provider === "GOOGLE_DOCS" || item.provider === "CONFLUENCE"
+          ? {
+              provider: item.provider,
+              webhookUrl: item.webhookUrl?.trim() || "",
+              apiBaseUrl: item.apiBaseUrl?.trim() || "",
+              secret: item.secret?.trim() || undefined,
+              apiToken: item.apiToken?.trim() || undefined,
             }
           : {
               provider: item.provider,
@@ -2004,6 +2057,256 @@ jobs:
                     );
                   })
               )}
+              {/* PHẦN 2: ĐỒNG BỘ GHI NGƯỢC LÊN GOOGLE DOCS & CONFLUENCE */}
+              <div style={{ marginTop: 8, paddingTop: 20, borderTop: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: 14 }}>
+                <div>
+                  <h2 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: 0 }}>
+                    Đồng bộ ghi ngược lên Google Docs &amp; Confluence
+                  </h2>
+                  <p style={{ fontSize: 12.5, color: "#64748b", margin: "4px 0 0" }}>
+                    Khi bản nháp được duyệt qua các role hoặc bấm Duyệt hết, LivingDocs sẽ tự động cập nhật đúng đoạn thay đổi lên tài liệu gốc.
+                  </p>
+                </div>
+
+                {integrations
+                  .filter((it) => it.provider === "GOOGLE_DOCS" || it.provider === "CONFLUENCE")
+                  .map((item) => {
+                    const isGDocs = item.provider === "GOOGLE_DOCS";
+                    const fb = integrationFeedback[item.provider];
+                    const isSavingItem = integrationSavingProvider === item.provider;
+                    const isTestingItem = integrationTestingProvider === item.provider;
+
+                    return (
+                      <div
+                        key={item.provider}
+                        style={{
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 10,
+                          padding: 18,
+                          background: item.enabled ? "#f8fafc" : "#ffffff",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 14,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <span style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                              {isGDocs ? "Google Docs" : "Confluence"}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 600,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                background: item.enabled ? "#dcfce7" : "#f1f5f9",
+                                color: item.enabled ? "#166534" : "#64748b",
+                              }}
+                            >
+                              {item.enabled ? "Đang bật" : "Đang tắt"}
+                            </span>
+                          </div>
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: canManageIntegrations ? "pointer" : "not-allowed", opacity: canManageIntegrations ? 1 : 0.65 }}>
+                            <input
+                              type="checkbox"
+                              disabled={!canManageIntegrations}
+                              checked={item.enabled}
+                              onChange={(e) => updateIntegrationField(item.provider, { enabled: e.target.checked })}
+                              style={{ width: 18, height: 18, accentColor: "#0f766e" }}
+                            />
+                            <span style={{ fontSize: 12.5, fontWeight: 600, color: "#334155" }}>Kích hoạt</span>
+                          </label>
+                        </div>
+
+                        {isGDocs ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                            <div>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                                Đường dẫn Google Apps Script Web App
+                              </label>
+                              <input
+                                type="url"
+                                disabled={!canManageIntegrations}
+                                className="ld-input"
+                                style={{ width: "100%", height: 38, fontSize: 13 }}
+                                value={item.webhookUrl || ""}
+                                onChange={(e) => updateIntegrationField(item.provider, { webhookUrl: e.target.value })}
+                                placeholder="https://script.google.com/macros/s/.../exec"
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                                Mã bí mật Apps Script
+                              </label>
+                              <input
+                                type={canManageIntegrations && revealedWebhookFields["GOOGLE_DOCS:secret"] ? "text" : "password"}
+                                disabled={!canManageIntegrations}
+                                className="ld-input"
+                                style={{ width: "100%", height: 38, fontSize: 13 }}
+                                value={item.secret || ""}
+                                onChange={(e) => updateIntegrationField(item.provider, { secret: e.target.value })}
+                                placeholder="Tùy chọn — khớp với biến SECRET trong script"
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                                Hoặc dán Google Service Account JSON
+                              </label>
+                              <textarea
+                                rows={3}
+                                disabled={!canManageIntegrations}
+                                className="ld-input"
+                                style={{ width: "100%", padding: 10, fontSize: 12, fontFamily: "var(--font-mono)" }}
+                                value={item.apiToken || ""}
+                                onChange={(e) => updateIntegrationField(item.provider, { apiToken: e.target.value })}
+                                placeholder='{"type":"service_account","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----..."}'
+                              />
+                            </div>
+
+                            <div style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 8, padding: 12 }}>
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: "#0f172a" }}>
+                                  Hướng dẫn 3 bước cho Google Apps Script: Mở Google Doc → Tiện ích mở rộng → Apps Script → Dán mã bên dưới và Triển khai dạng Web App
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_SNIPPET);
+                                    setCopiedAppsScript(true);
+                                    setTimeout(() => setCopiedAppsScript(false), 2500);
+                                  }}
+                                  className="ld-btn ld-btn-secondary ld-btn-sm"
+                                  style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, flexShrink: 0 }}
+                                >
+                                  {copiedAppsScript ? <Check size={13} /> : <Copy size={13} />}
+                                  {copiedAppsScript ? "Đã chép mã" : "Chép mã Apps Script"}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                            <div>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                                Địa chỉ gốc Confluence
+                              </label>
+                              <input
+                                type="url"
+                                disabled={!canManageIntegrations}
+                                className="ld-input"
+                                style={{ width: "100%", height: 38, fontSize: 13 }}
+                                value={item.apiBaseUrl || ""}
+                                onChange={(e) => updateIntegrationField(item.provider, { apiBaseUrl: e.target.value })}
+                                placeholder="https://your-domain.atlassian.net/wiki"
+                              />
+                            </div>
+                            <div>
+                              <label style={{ fontSize: 12, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                                Confluence API Token
+                              </label>
+                              <div style={{ position: "relative" }}>
+                                <input
+                                  type={canManageIntegrations && revealedWebhookFields["CONFLUENCE:apiToken"] ? "text" : "password"}
+                                  disabled={!canManageIntegrations}
+                                  className="ld-input"
+                                  style={{ width: "100%", height: 38, fontSize: 13, paddingRight: 40 }}
+                                  value={item.apiToken || ""}
+                                  onChange={(e) => updateIntegrationField(item.provider, { apiToken: e.target.value })}
+                                  placeholder="email_atlassian:api_token hoặc PAT có quyền sửa trang"
+                                />
+                                {canManageIntegrations && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedWebhookFields((prev) => ({
+                                        ...prev,
+                                        "CONFLUENCE:apiToken": !prev["CONFLUENCE:apiToken"],
+                                      }))
+                                    }
+                                    style={{
+                                      position: "absolute",
+                                      right: 8,
+                                      top: "50%",
+                                      transform: "translateY(-50%)",
+                                      border: "none",
+                                      background: "transparent",
+                                      color: "#64748b",
+                                      cursor: "pointer",
+                                      padding: 4,
+                                    }}
+                                  >
+                                    {revealedWebhookFields["CONFLUENCE:apiToken"] ? <EyeOff size={16} /> : <Eye size={16} />}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveIntegration(item)}
+                            disabled={isSavingItem || !canManageIntegrations}
+                            className="ld-btn ld-btn-primary"
+                            style={{
+                              height: 36,
+                              padding: "0 16px",
+                              fontSize: 12.5,
+                              fontWeight: 600,
+                              background: "#0f766e",
+                              color: "#ffffff",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            {isSavingItem ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
+                            {isSavingItem ? "Đang lưu..." : "Lưu cấu hình"}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleTestIntegration(item)}
+                            disabled={isTestingItem || !canManageIntegrations}
+                            className="ld-btn ld-btn-secondary"
+                            style={{
+                              height: 36,
+                              padding: "0 16px",
+                              fontSize: 12.5,
+                              fontWeight: 600,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            {isTestingItem ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+                            {isTestingItem ? "Đang kiểm tra..." : "Kiểm tra kết nối"}
+                          </button>
+
+                          {fb && (
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                                fontSize: 12.5,
+                                fontWeight: 600,
+                                color: fb.type === "success" ? "#15803d" : "#dc2626",
+                              }}
+                            >
+                              {fb.type === "success" ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+                              <span>{fb.text}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
             </div>
           ) : activeTab === "ci_tokens" ? (
             /* TIỆN ÍCH 6: CI/CD TOKENS & GITHUB ACTIONS GENERATOR */

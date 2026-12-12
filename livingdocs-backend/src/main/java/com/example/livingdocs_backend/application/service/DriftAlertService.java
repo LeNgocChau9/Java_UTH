@@ -91,6 +91,9 @@ public class DriftAlertService {
     @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataGitHubConnectionRepository connectionRepository;
 
+    @Autowired(required = false)
+    private com.example.livingdocs_backend.application.port.AutoDraftServicePort autoDraftServicePort;
+
     @Transactional(readOnly = true)
     public List<DocumentChangeAlertEntity> findAll(Long repositoryId, String status) {
         TenantAccessService.TenantScope scope = currentScope();
@@ -319,6 +322,8 @@ public class DriftAlertService {
 
             row.put("documentTitle", doc != null ? doc.getTitle() : null);
             row.put("documentPath", doc != null ? doc.getTargetPath() : null);
+            row.put("documentSourceType", doc != null ? doc.getSourceType() : null);
+            row.put("documentSourceUrl", doc != null ? doc.getSourceUrl() : null);
             row.put("repoFullName", repo != null ? repo.getRepoFullName() : null);
             row.put("filePath", filePath);
             row.put("methodName", methodName);
@@ -563,6 +568,99 @@ public class DriftAlertService {
                 .pendingCount(count)
                 .recentAlerts(recent)
                 .build();
+    }
+
+    public Map<String, Object> batchApprove(Long repositoryId, List<Long> alertIds, UserPrincipal actor) {
+        requireHandler(actor);
+        boolean canDirectAccept = actor.getRoles() != null && actor.getRoles().stream()
+                .map(DriftAlertService::roleName)
+                .anyMatch(r -> Set.of("STAFF", "MANAGER", "TECH_LEAD", "ADMIN").contains(r));
+
+        List<DocumentChangeAlertEntity> candidates = findAll(repositoryId, null).stream()
+                .filter(a -> OPEN.equalsIgnoreCase(a.getStatus()) || PENDING.equalsIgnoreCase(a.getStatus()))
+                .filter(a -> alertIds == null || alertIds.isEmpty() || alertIds.contains(a.getAlertId()))
+                .sorted((a, b) -> {
+                    Instant t1 = a.getCreatedAt() != null ? a.getCreatedAt() : Instant.EPOCH;
+                    Instant t2 = b.getCreatedAt() != null ? b.getCreatedAt() : Instant.EPOCH;
+                    return t1.compareTo(t2);
+                })
+                .toList();
+
+        int processedCount = 0;
+        int externalSyncedCount = 0;
+        int missingConfigCount = 0;
+        int failedCount = 0;
+        List<Map<String, Object>> results = new java.util.ArrayList<>();
+
+        for (DocumentChangeAlertEntity alert : candidates) {
+            Long aid = alert.getAlertId();
+            Map<String, Object> itemResult = new LinkedHashMap<>();
+            itemResult.put("alertId", aid);
+            itemResult.put("documentId", alert.getDocumentId());
+            try {
+                if (alert.getDraftVersionId() == null && autoDraftServicePort != null) {
+                    var draft = autoDraftServicePort.generateDraftFromAlert(aid, actor);
+                    itemResult.put("versionId", draft.getVersionId());
+                } else {
+                    itemResult.put("versionId", alert.getDraftVersionId());
+                }
+
+                if (canDirectAccept && autoDraftServicePort != null) {
+                    var accepted = autoDraftServicePort.acceptDraft(aid, actor);
+                    itemResult.put("status", "RESOLVED");
+                    itemResult.put("externalSynced", Boolean.TRUE.equals(accepted.getExternalSynced()));
+                    itemResult.put("externalSyncStatus", accepted.getExternalSyncStatus());
+                    itemResult.put("externalSyncMessage", accepted.getExternalSyncMessage());
+                    if (Boolean.TRUE.equals(accepted.getExternalSynced())) {
+                        externalSyncedCount++;
+                    } else if (ExternalDocWriteBackService.STATUS_MISSING_WRITE_CONFIG.equals(accepted.getExternalSyncStatus())) {
+                        missingConfigCount++;
+                    }
+                } else {
+                    DriftAlertActionRequest resolveReq = new DriftAlertActionRequest();
+                    resolveReq.setAction("RESOLVE");
+                    resolveReq.setComment("Đã tạo bản nháp hàng loạt và đẩy vào Hàng đợi duyệt");
+                    handle(aid, resolveReq, actor);
+                    itemResult.put("status", "RESOLVED");
+                    itemResult.put("externalSynced", false);
+                    itemResult.put("externalSyncStatus", "QUEUED_FOR_REVIEW");
+                    itemResult.put("externalSyncMessage", "Đã tạo bản nháp và chuyển sang Hàng đợi duyệt.");
+                }
+                processedCount++;
+            } catch (Exception ex) {
+                failedCount++;
+                itemResult.put("status", "FAILED");
+                itemResult.put("error", ex.getMessage());
+                log.warn("[DriftAlertService] Lỗi duyệt hàng loạt alert #{}: {}", aid, ex.getMessage());
+            }
+            results.add(itemResult);
+        }
+
+        String summaryMsg;
+        if (candidates.isEmpty()) {
+            summaryMsg = "Không có cảnh báo đang chờ xử lý nào.";
+        } else if (!canDirectAccept) {
+            summaryMsg = String.format("Đã tạo bản nháp cho %d cảnh báo và đẩy vào Hàng đợi duyệt theo phân quyền.", processedCount);
+        } else {
+            summaryMsg = String.format(
+                    "Đã duyệt xong %d/%d cảnh báo (%d tài liệu đồng bộ ra ngoài thành công%s).",
+                    processedCount,
+                    candidates.size(),
+                    externalSyncedCount,
+                    missingConfigCount > 0 ? ", " + missingConfigCount + " chưa cấu hình quyền ghi ngoài" : ""
+            );
+        }
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("total", candidates.size());
+        response.put("processedCount", processedCount);
+        response.put("externalSyncedCount", externalSyncedCount);
+        response.put("missingConfigCount", missingConfigCount);
+        response.put("failedCount", failedCount);
+        response.put("directAccepted", canDirectAccept);
+        response.put("message", summaryMsg);
+        response.put("results", results);
+        return response;
     }
 
     @Transactional

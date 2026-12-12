@@ -71,6 +71,9 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
     @Autowired(required = false)
     private com.example.livingdocs_backend.infrastructure.security.TenantAccessService tenantAccessService;
 
+    @Autowired(required = false)
+    private ExternalDocWriteBackService externalDocWriteBackService;
+
     @Autowired
     public AutoDraftServiceImpl(
             SpringDataDocumentChangeAlertRepository alertRepository,
@@ -416,7 +419,18 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết.");
         }
 
-        // 1. Phê duyệt bản nháp: áp dụng draftVersion làm phiên bản chính hiện tại và chuyển trạng thái sang APPROVED
+        // 1. Lấy nội dung gốc trước bản nháp để trích xuất diff có mục tiêu nếu cần đồng bộ ngoài
+        String baseContent = "";
+        if (draftVersion.getVersionNum() != null) {
+            baseContent = documentVersionRepository.findByDocIdOrderByVersionNumDesc(docId).stream()
+                    .filter(v -> v.getVersionNum() != null && v.getVersionNum() < draftVersion.getVersionNum())
+                    .filter(v -> !"AUTO_DRIFT_AI_REWRITE".equalsIgnoreCase(v.getTriggerType()))
+                    .findFirst()
+                    .map(DocumentVersionEntity::getContent)
+                    .orElse("");
+        }
+
+        // Phê duyệt bản nháp: áp dụng draftVersion làm phiên bản chính hiện tại và chuyển trạng thái sang APPROVED
         if (draftVersion.getVersionNum() != null) {
             document.setCurrentVersion(draftVersion.getVersionNum());
         }
@@ -450,8 +464,23 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
             );
         }
 
-        log.info("[AutoDraft] Người dùng đã chấp nhận bản nháp versionId={} cho alert #{}",
-                draftVersion.getVersionId(), alertId);
+        ExternalDocWriteBackService.ExternalSyncOutcome syncOutcome = externalDocWriteBackService != null
+                ? externalDocWriteBackService.syncApprovedUpdate(
+                        document,
+                        draftVersion.getContent(),
+                        baseContent,
+                        null,
+                        actor != null ? actor.getEmail() : "LivingDocs"
+                )
+                : ExternalDocWriteBackService.ExternalSyncOutcome.skipped();
+
+        log.info("[AutoDraft] Người dùng đã chấp nhận bản nháp versionId={} cho alert #{} (externalSync={})",
+                draftVersion.getVersionId(), alertId, syncOutcome.status());
+
+        String finalMsg = "Đã chấp nhận bản nháp và giải quyết cảnh báo drift thành công!";
+        if (syncOutcome.attempted() && StringUtils.hasText(syncOutcome.message())) {
+            finalMsg = finalMsg + " " + syncOutcome.message();
+        }
 
         return AutoDraftOnDriftResponse.builder()
                 .alertId(alertId)
@@ -462,7 +491,10 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
                 .actorRole(actor != null ? "USER" : "SYSTEM")
                 .triggerType("ONE_CLICK_ACCEPT")
                 .summaryOfChanges("Đã duyệt bản nháp do AI đề xuất trong 1 click")
-                .message("Đã chấp nhận bản nháp và giải quyết cảnh báo drift thành công!")
+                .message(finalMsg)
+                .externalSynced(syncOutcome.synced())
+                .externalSyncStatus(syncOutcome.status())
+                .externalSyncMessage(syncOutcome.message())
                 .createdAt(Instant.now())
                 .build();
     }

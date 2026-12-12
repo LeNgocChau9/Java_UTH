@@ -78,6 +78,12 @@ public class ReviewServiceImpl implements ReviewServicePort {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TenantAccessService tenantAccessService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExternalDocWriteBackService externalDocWriteBackService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.livingdocs_backend.infrastructure.persistence.repository.SpringDataDocumentRepository springDataDocumentRepository;
+
     @Autowired
     public ReviewServiceImpl(
             DocumentRepositoryPort documentRepositoryPort,
@@ -328,6 +334,13 @@ public class ReviewServiceImpl implements ReviewServicePort {
                         ? String.format("Staff đã duyệt tài liệu \"%s\" thành công và chuyển sang Manager (UNDER_REVIEW_MANAGER).", savedDoc.getTitle())
                         : String.format("Staff đã từ chối tài liệu \"%s\" và chuyển sang trạng thái REJECTED.", savedDoc.getTitle()));
 
+        ExternalDocWriteBackService.ExternalSyncOutcome syncOutcome = nextStatus == DocumentStatus.PUBLISHED
+                ? triggerExternalDocWriteBack(savedDoc.getDocId(), latestVersion, reviewerIdentity)
+                : ExternalDocWriteBackService.ExternalSyncOutcome.skipped();
+        if (syncOutcome.attempted() && syncOutcome.message() != null && !syncOutcome.message().isBlank()) {
+            message = message + " " + syncOutcome.message();
+        }
+
         return ReviewActionResponse.builder()
                 .id(savedDoc.getDocId())
                 .docId(savedDoc.getDocId())
@@ -341,6 +354,9 @@ public class ReviewServiceImpl implements ReviewServicePort {
                 .message(message)
                 .document(toDocumentResponse(savedDoc, latestVersion))
                 .timestamp(Instant.now())
+                .externalSynced(syncOutcome.synced())
+                .externalSyncStatus(syncOutcome.status())
+                .externalSyncMessage(syncOutcome.message())
                 .build();
     }
 
@@ -527,6 +543,13 @@ public class ReviewServiceImpl implements ReviewServicePort {
             message = message + " (" + delegationMsg + ")";
         }
 
+        ExternalDocWriteBackService.ExternalSyncOutcome syncOutcome = nextStatus == DocumentStatus.PUBLISHED
+                ? triggerExternalDocWriteBack(savedDoc.getDocId(), latestVersion, reviewerIdentity)
+                : ExternalDocWriteBackService.ExternalSyncOutcome.skipped();
+        if (syncOutcome.attempted() && syncOutcome.message() != null && !syncOutcome.message().isBlank()) {
+            message = message + " " + syncOutcome.message();
+        }
+
         return ReviewActionResponse.builder()
                 .id(savedDoc.getDocId())
                 .docId(savedDoc.getDocId())
@@ -541,7 +564,44 @@ public class ReviewServiceImpl implements ReviewServicePort {
                 .document(toDocumentResponse(savedDoc, latestVersion))
                 .timestamp(Instant.now())
                 .commitSha(commitSha)
+                .externalSynced(syncOutcome.synced())
+                .externalSyncStatus(syncOutcome.status())
+                .externalSyncMessage(syncOutcome.message())
                 .build();
+    }
+
+    private ExternalDocWriteBackService.ExternalSyncOutcome triggerExternalDocWriteBack(
+            Long docId,
+            DocumentVersion latestVersion,
+            String actorIdentity
+    ) {
+        if (externalDocWriteBackService == null || springDataDocumentRepository == null || docId == null) {
+            return ExternalDocWriteBackService.ExternalSyncOutcome.skipped();
+        }
+        try {
+            var docOpt = springDataDocumentRepository.findById(docId);
+            if (docOpt.isEmpty()) {
+                return ExternalDocWriteBackService.ExternalSyncOutcome.skipped();
+            }
+            var docEntity = docOpt.get();
+            List<DocumentVersion> versionsDesc = documentVersionRepositoryPort.findAllByDocIdOrderByVersionNumDesc(docId);
+            String newContent = latestVersion != null ? latestVersion.getContent()
+                    : (versionsDesc.isEmpty() ? "" : versionsDesc.get(0).getContent());
+            Integer latestNum = latestVersion != null ? latestVersion.getVersionNum()
+                    : (versionsDesc.isEmpty() ? null : versionsDesc.get(0).getVersionNum());
+            String oldContent = "";
+            if (latestNum != null) {
+                oldContent = versionsDesc.stream()
+                        .filter(v -> v.getVersionNum() != null && v.getVersionNum() < latestNum)
+                        .findFirst()
+                        .map(DocumentVersion::getContent)
+                        .orElse("");
+            }
+            return externalDocWriteBackService.syncApprovedUpdate(docEntity, newContent, oldContent, null, actorIdentity);
+        } catch (Exception ex) {
+            log.warn("[ReviewServiceImpl] Lỗi đồng bộ ngược tài liệu ngoài #{}: {}", docId, ex.getMessage());
+            return ExternalDocWriteBackService.ExternalSyncOutcome.skipped();
+        }
     }
 
     private DocumentStatus resolveManagerTarget(String actionNormalized) {

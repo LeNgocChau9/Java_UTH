@@ -14,5 +14,7 @@ public interface SpringDataExternalIntegrationRepository extends JpaRepository<E
 
     Optional<ExternalIntegrationEntity> findByProviderAndWorkspaceId(String provider, Long workspaceId);
 
+    Optional<ExternalIntegrationEntity> findFirstByProviderOrderByUpdatedAtDesc(String provider);
+
     List<ExternalIntegrationEntity> findByWorkspaceIdAndEnabledTrue(Long workspaceId);
 }

@@ -177,6 +177,26 @@ public class DriftAlertController {
                 .orElseGet(() -> ResponseEntity.ok(Map.of("available", false)));
     }
 
+    @PostMapping("/batch-approve")
+    @Operation(
+            summary = "Duyệt hàng loạt các cảnh báo sai lệch đang mở và đồng bộ ngược lên tài liệu liên kết",
+            description = "Manager/Tech Lead/Admin/Staff chấp nhận tất cả bản nháp và đồng bộ lên Google Docs / Confluence nếu đã cấu hình; Developer tạo bản nháp đẩy vào Hàng đợi duyệt."
+    )
+    public ResponseEntity<Map<String, Object>> batchApprove(
+            @RequestBody(required = false) Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal actor
+    ) {
+        Long repositoryId = body != null && body.get("repositoryId") instanceof Number n ? n.longValue() : null;
+        List<Long> alertIds = null;
+        if (body != null && body.get("alertIds") instanceof List<?> rawIds) {
+            alertIds = rawIds.stream()
+                    .filter(item -> item instanceof Number)
+                    .map(item -> ((Number) item).longValue())
+                    .toList();
+        }
+        return ResponseEntity.ok(driftAlertService.batchApprove(repositoryId, alertIds, actor));
+    }
+
     @PatchMapping("/{id}")
     @Operation(
             summary = "Cập nhật trạng thái cảnh báo drift",

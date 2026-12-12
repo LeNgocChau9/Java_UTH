@@ -53,4 +53,13 @@ public class ReviewActionResponse {
 
     @Schema(description = "SHA commit GitHub khi Manager chọn đẩy file .md. Null nếu không commit.")
     private String commitSha;
+
+    @Schema(description = "Đã đồng bộ ngược lên tài liệu ngoài (Google Docs / Confluence) thành công hay chưa")
+    private Boolean externalSynced;
+
+    @Schema(description = "Trạng thái đồng bộ ngoài (SYNCED, MISSING_WRITE_CONFIG, FAILED, SKIPPED_LOCAL_DOC)")
+    private String externalSyncStatus;
+
+    @Schema(description = "Thông báo chi tiết kết quả đồng bộ ngược lên tài liệu ngoài")
+    private String externalSyncMessage;
 }
