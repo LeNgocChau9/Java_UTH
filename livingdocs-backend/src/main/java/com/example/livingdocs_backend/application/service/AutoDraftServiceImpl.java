@@ -157,11 +157,16 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết.");
         }
 
-        // 1. Lấy phiên bản gần nhất của tài liệu
-        Optional<DocumentVersionEntity> latestVerOpt = documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(docId);
-        String currentContent = latestVerOpt.map(DocumentVersionEntity::getContent).orElse("");
-        String prevHash = latestVerOpt.map(DocumentVersionEntity::getHash).orElse(HashUtils.GENESIS_HASH);
-        int nextVersionNum = latestVerOpt.map(v -> v.getVersionNum() + 1).orElse(1);
+        // 1. Lấy bản gốc hiện hành của tài liệu (ưu tiên phiên bản không phải AUTO_DRIFT_AI_REWRITE chưa duyệt)
+        java.util.List<DocumentVersionEntity> allVersDesc = documentVersionRepository.findByDocIdOrderByVersionNumDesc(docId);
+        DocumentVersionEntity latestVer = allVersDesc.isEmpty() ? null : allVersDesc.get(0);
+        DocumentVersionEntity baselineVer = allVersDesc.stream()
+                .filter(v -> !"AUTO_DRIFT_AI_REWRITE".equalsIgnoreCase(v.getTriggerType()))
+                .findFirst()
+                .orElse(latestVer);
+        String currentContent = baselineVer != null ? baselineVer.getContent() : "";
+        String prevHash = latestVer != null ? latestVer.getHash() : HashUtils.GENESIS_HASH;
+        int nextVersionNum = latestVer != null ? latestVer.getVersionNum() + 1 : 1;
 
         String effectiveDiff = StringUtils.hasText(codeDiff) ? codeDiff : "No diff available";
 
@@ -194,9 +199,9 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
 
         DocumentVersionEntity savedVersion = documentVersionRepository.save(draftVersion);
 
-        // 5. Cập nhật current_version và status của Document sang UNDER_REVIEW_STAFF (hiển thị trong hàng đợi xem xét Staff)
-        document.setCurrentVersion(nextVersionNum);
-        document.setStatus(DocumentStatus.UNDER_REVIEW_STAFF);
+        // Không tự động ghi đè current_version / status của tài liệu chính trước khi người dùng bấm Chấp nhận đề xuất;
+        // draftVersionId được gắn vào cảnh báo sai lệch để đối chiếu Diff 2 cột với bản gốc.
+        document.setUpdatedAt(Instant.now());
         documentRepository.save(document);
 
         // 6. Gửi thông báo đến hàng đợi xem xét của nhân viên (tạo/cập nhật mục trong bảng reviews với trạng thái PENDING)
@@ -411,8 +416,12 @@ public class AutoDraftServiceImpl implements AutoDraftServicePort {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài liệu đã bị đóng băng do kho GitHub cũ của nhóm đã hủy liên kết.");
         }
 
-        // 1. Phê duyệt bản nháp: Chuyển tài liệu sang APPROVED
+        // 1. Phê duyệt bản nháp: áp dụng draftVersion làm phiên bản chính hiện tại và chuyển trạng thái sang APPROVED
+        if (draftVersion.getVersionNum() != null) {
+            document.setCurrentVersion(draftVersion.getVersionNum());
+        }
         document.setStatus(DocumentStatus.APPROVED);
+        document.setUpdatedAt(Instant.now());
         documentRepository.save(document);
 
         // 2. Đánh dấu cảnh báo drift là RESOLVED / ACCEPTED

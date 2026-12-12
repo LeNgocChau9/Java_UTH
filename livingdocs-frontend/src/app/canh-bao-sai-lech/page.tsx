@@ -1983,15 +1983,16 @@ function CanhBaoSaiLechContent() {
             {/* CỘT TRÁI: DANH SÁCH CẢNH BÁO */}
             <div
               style={{
-                maxHeight: "calc(100vh - 260px)",
+                height: "calc(100vh - 250px)",
+                minHeight: 420,
                 overflowY: "auto",
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
+                overscrollBehavior: "contain",
+                scrollbarGutter: "stable",
                 paddingRight: 6,
                 minWidth: 0,
               }}
             >
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {filteredAlerts.length === 0 ? (
                 <div
                   className="ld-card"
@@ -2140,11 +2141,16 @@ function CanhBaoSaiLechContent() {
                 );
               })
             )}
+              </div>
           </div>
 
           {/* CỘT PHẢI: MÀN HÌNH XEM CHI TIẾT & ĐỐI CHIẾU DIFF CODE - TÀI LIỆU */}
           <div
             style={{
+              height: "calc(100vh - 250px)",
+              minHeight: 420,
+              overflowY: "auto",
+              overscrollBehavior: "contain",
               minWidth: 0,
               paddingRight: 6,
             }}
@@ -2778,46 +2784,47 @@ function CanhBaoSaiLechContent() {
                     </div>
                   </div>
 
-                  {/* Vùng đối chiếu các dòng với Synchronized Scrolling */}
+                  {/* Vùng đối chiếu các dòng với 1 thanh cuộn chung, căn hàng 2 cột */}
                   <div
                     style={{
-                      display: "grid",
-                      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-                      position: "relative",
+                      maxHeight: fullscreenPane === "doc" ? "100%" : 340,
+                      height: fullscreenPane === "doc" ? "100%" : undefined,
+                      minHeight: 72,
                       minWidth: 0,
-                      ...(fullscreenPane === "doc" ? { flex: 1, minHeight: 0 } : {}),
+                      overflowY: "auto",
+                      overflowX: "hidden",
+                      background: "#ffffff",
+                      ...(fullscreenPane === "doc" ? { flex: 1 } : {}),
                     }}
                   >
-                    {/* Cột trái: Tài liệu hiện tại */}
-                    <div
-                      ref={leftDocDiffRef}
-                      onScroll={() => handleDocScroll("left")}
-                      style={{
-                        maxHeight: fullscreenPane === "doc" ? "100%" : 320,
-                        height: fullscreenPane === "doc" ? "100%" : undefined,
-                        minHeight: 72,
-                        minWidth: 0,
-                        overflowY: "auto",
-                        overflowX: "hidden",
-                        borderRight: "1px solid #e2e8f0",
-                        background: "#ffffff",
-                      }}
-                    >
-                      {docDiffPairs.map((pair, idx) => {
-                        const line = pair.left;
-                        const isDel = line.type === "delete";
-                        const isEmpty = line.type === "empty";
-                        return (
+                    {docDiffPairs.map((pair, idx) => {
+                      const left = pair.left;
+                      const right = pair.right;
+                      const isDel = left.type === "delete";
+                      const isLeftEmpty = left.type === "empty";
+                      const isIns = right.type === "insert";
+                      const isRightEmpty = right.type === "empty";
+                      return (
+                        <div
+                          key={`doc-row-${idx}`}
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
+                            minWidth: 0,
+                          }}
+                        >
+                          {/* Ô trái: Tài liệu hiện tại */}
                           <div
-                            key={`doc-left-${idx}`}
                             style={{
                               display: "flex",
                               alignItems: "stretch",
                               minHeight: 28,
+                              minWidth: 0,
                               fontSize: 12,
                               fontFamily: "var(--font-mono, 'Consolas', monospace)",
-                              background: isDel ? "#fef2f2" : isEmpty ? "#f8fafc" : "#ffffff",
+                              background: isDel ? "#fef2f2" : isLeftEmpty ? "#f8fafc" : "#ffffff",
                               borderLeft: isDel ? "3px solid #ef4444" : "3px solid transparent",
+                              borderRight: "1px solid #e2e8f0",
                               color: isDel ? "#991b1b" : "#334155",
                             }}
                           >
@@ -2834,7 +2841,7 @@ function CanhBaoSaiLechContent() {
                                 lineHeight: "24px",
                               }}
                             >
-                              {line.lineNo !== null ? line.lineNo : ""}
+                              {left.lineNo !== null ? left.lineNo : ""}
                             </div>
                             <div
                               style={{
@@ -2860,41 +2867,20 @@ function CanhBaoSaiLechContent() {
                                 lineHeight: "20px",
                               }}
                             >
-                              {line.text}
+                              {left.text}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
 
-                    {/* Cột phải: Đề xuất AI */}
-                    <div
-                      ref={rightDocDiffRef}
-                      onScroll={() => handleDocScroll("right")}
-                      style={{
-                        maxHeight: fullscreenPane === "doc" ? "100%" : 320,
-                        height: fullscreenPane === "doc" ? "100%" : undefined,
-                        minHeight: 72,
-                        minWidth: 0,
-                        overflowY: "auto",
-                        overflowX: "hidden",
-                        background: "#ffffff",
-                      }}
-                    >
-                      {docDiffPairs.map((pair, idx) => {
-                        const line = pair.right;
-                        const isIns = line.type === "insert";
-                        const isEmpty = line.type === "empty";
-                        return (
+                          {/* Ô phải: Đề xuất AI */}
                           <div
-                            key={`doc-right-${idx}`}
                             style={{
                               display: "flex",
                               alignItems: "stretch",
                               minHeight: 28,
+                              minWidth: 0,
                               fontSize: 12,
                               fontFamily: "var(--font-mono, 'Consolas', monospace)",
-                              background: isIns ? "#f0fdf4" : isEmpty ? "#f8fafc" : "#ffffff",
+                              background: isIns ? "#f0fdf4" : isRightEmpty ? "#f8fafc" : "#ffffff",
                               borderLeft: isIns ? "3px solid #10b981" : "3px solid transparent",
                               color: isIns ? "#166534" : "#334155",
                             }}
@@ -2912,7 +2898,7 @@ function CanhBaoSaiLechContent() {
                                 lineHeight: "24px",
                               }}
                             >
-                              {line.lineNo !== null ? line.lineNo : ""}
+                              {right.lineNo !== null ? right.lineNo : ""}
                             </div>
                             <div
                               style={{
@@ -2938,12 +2924,12 @@ function CanhBaoSaiLechContent() {
                                 lineHeight: "20px",
                               }}
                             >
-                              {line.text}
+                              {right.text}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -3086,43 +3072,43 @@ function CanhBaoSaiLechContent() {
 
                   <div
                     style={{
-                      display: "grid",
-                      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-                      position: "relative",
+                      maxHeight: fullscreenPane === "code" ? "100%" : 260,
+                      height: fullscreenPane === "code" ? "100%" : undefined,
                       minWidth: 0,
-                      ...(fullscreenPane === "code" ? { flex: 1, minHeight: 0 } : {}),
+                      overflowY: "auto",
+                      overflowX: "hidden",
+                      background: "#ffffff",
+                      ...(fullscreenPane === "code" ? { flex: 1 } : {}),
                     }}
                   >
-                    {/* Cột trái: Code cũ */}
-                    <div
-                      ref={leftCodeDiffRef}
-                      onScroll={() => handleCodeScroll("left")}
-                      style={{
-                        maxHeight: fullscreenPane === "code" ? "100%" : 220,
-                        height: fullscreenPane === "code" ? "100%" : undefined,
-                        minWidth: 0,
-                        overflowY: "auto",
-                        overflowX: "auto",
-                        borderRight: "1px solid #e2e8f0",
-                        background: "#ffffff",
-                      }}
-                    >
-                      {codeDiffPairs.map((pair, idx) => {
-                        const line = pair.left;
-                        const isDel = line.type === "delete";
-                        const isEmpty = line.type === "empty";
-                        return (
+                    {codeDiffPairs.map((pair, idx) => {
+                      const left = pair.left;
+                      const right = pair.right;
+                      const isDel = left.type === "delete";
+                      const isLeftEmpty = left.type === "empty";
+                      const isIns = right.type === "insert";
+                      const isRightEmpty = right.type === "empty";
+                      return (
+                        <div
+                          key={`code-row-${idx}`}
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
+                            minWidth: 0,
+                          }}
+                        >
+                          {/* Ô trái: Code cũ */}
                           <div
-                            key={`code-left-${idx}`}
                             style={{
                               display: "flex",
                               alignItems: "stretch",
-                              minHeight: 22,
-                              height: 22,
+                              minHeight: 24,
+                              minWidth: 0,
                               fontSize: 11.5,
                               fontFamily: "var(--font-mono, 'Consolas', monospace)",
-                              background: isDel ? "#fef2f2" : isEmpty ? "#f8fafc" : "#ffffff",
+                              background: isDel ? "#fef2f2" : isLeftEmpty ? "#f8fafc" : "#ffffff",
                               borderLeft: isDel ? "3px solid #ef4444" : "3px solid transparent",
+                              borderRight: "1px solid #e2e8f0",
                               color: isDel ? "#991b1b" : "#334155",
                             }}
                           >
@@ -3139,7 +3125,7 @@ function CanhBaoSaiLechContent() {
                                 lineHeight: "22px",
                               }}
                             >
-                              {line.lineNo !== null ? line.lineNo : ""}
+                              {left.lineNo !== null ? left.lineNo : ""}
                             </div>
                             <div
                               style={{
@@ -3157,46 +3143,28 @@ function CanhBaoSaiLechContent() {
                             <div
                               style={{
                                 flex: 1,
-                                padding: "0 8px",
-                                whiteSpace: "pre",
-                                lineHeight: "22px",
+                                minWidth: 0,
+                                padding: "2px 8px",
+                                whiteSpace: "pre-wrap",
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
+                                lineHeight: "18px",
                               }}
                             >
-                              {line.text}
+                              {left.text}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
 
-                    {/* Cột phải: Code mới */}
-                    <div
-                      ref={rightCodeDiffRef}
-                      onScroll={() => handleCodeScroll("right")}
-                      style={{
-                        maxHeight: fullscreenPane === "code" ? "100%" : 220,
-                        height: fullscreenPane === "code" ? "100%" : undefined,
-                        minWidth: 0,
-                        overflowY: "auto",
-                        overflowX: "auto",
-                        background: "#ffffff",
-                      }}
-                    >
-                      {codeDiffPairs.map((pair, idx) => {
-                        const line = pair.right;
-                        const isIns = line.type === "insert";
-                        const isEmpty = line.type === "empty";
-                        return (
+                          {/* Ô phải: Code mới */}
                           <div
-                            key={`code-right-${idx}`}
                             style={{
                               display: "flex",
                               alignItems: "stretch",
-                              minHeight: 22,
-                              height: 22,
+                              minHeight: 24,
+                              minWidth: 0,
                               fontSize: 11.5,
                               fontFamily: "var(--font-mono, 'Consolas', monospace)",
-                              background: isIns ? "#f0fdf4" : isEmpty ? "#f8fafc" : "#ffffff",
+                              background: isIns ? "#f0fdf4" : isRightEmpty ? "#f8fafc" : "#ffffff",
                               borderLeft: isIns ? "3px solid #10b981" : "3px solid transparent",
                               color: isIns ? "#166534" : "#334155",
                             }}
@@ -3214,7 +3182,7 @@ function CanhBaoSaiLechContent() {
                                 lineHeight: "22px",
                               }}
                             >
-                              {line.lineNo !== null ? line.lineNo : ""}
+                              {right.lineNo !== null ? right.lineNo : ""}
                             </div>
                             <div
                               style={{
@@ -3232,17 +3200,20 @@ function CanhBaoSaiLechContent() {
                             <div
                               style={{
                                 flex: 1,
-                                padding: "0 8px",
-                                whiteSpace: "pre",
-                                lineHeight: "22px",
+                                minWidth: 0,
+                                padding: "2px 8px",
+                                whiteSpace: "pre-wrap",
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
+                                lineHeight: "18px",
                               }}
                             >
-                              {line.text}
+                              {right.text}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

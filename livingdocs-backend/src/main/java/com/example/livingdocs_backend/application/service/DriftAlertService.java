@@ -179,18 +179,19 @@ public class DriftAlertService {
             }
         }
 
-        Map<Long, String> latestDocContentByDocId = new HashMap<>();
-        Map<Long, String> draftContentByVersionId = new HashMap<>();
+        Map<Long, List<DocumentVersionEntity>> versionsByDocId = new HashMap<>();
+        Map<Long, DocumentVersionEntity> draftVersionById = new HashMap<>();
         if (documentVersionRepository != null) {
             try {
                 for (Long docId : docIds) {
-                    documentVersionRepository.findTopByDocIdOrderByVersionNumDesc(docId)
-                            .map(DocumentVersionEntity::getContent)
-                            .ifPresent(c -> latestDocContentByDocId.put(docId, truncate(c, MAX_DOC_CONTENT_CHARS)));
+                    List<DocumentVersionEntity> vers = documentVersionRepository.findByDocIdOrderByVersionNumDesc(docId);
+                    if (vers != null && !vers.isEmpty()) {
+                        versionsByDocId.put(docId, vers);
+                    }
                 }
                 if (!draftVersionIds.isEmpty()) {
                     documentVersionRepository.findAllById(draftVersionIds)
-                            .forEach(v -> draftContentByVersionId.put(v.getVersionId(), truncate(v.getContent(), MAX_DOC_CONTENT_CHARS)));
+                            .forEach(v -> draftVersionById.put(v.getVersionId(), v));
                 }
             } catch (Exception ex) {
                 log.warn("[DriftAlertService] Bỏ qua enrich document_versions: {}", ex.getMessage());
@@ -323,8 +324,18 @@ public class DriftAlertService {
             row.put("methodName", methodName);
             row.put("diffSnippet", diffSnippet);
             row.put("aiExplanation", aiExplanation);
-            row.put("currentDocContent", a.getDocumentId() != null ? latestDocContentByDocId.get(a.getDocumentId()) : null);
-            row.put("draftDocContent", a.getDraftVersionId() != null ? draftContentByVersionId.get(a.getDraftVersionId()) : null);
+            DocumentVersionEntity draftVer = a.getDraftVersionId() != null
+                    ? draftVersionById.get(a.getDraftVersionId())
+                    : null;
+            String baseDocContent = resolveBaseContentForAlert(
+                    doc,
+                    a.getDocumentId() != null ? versionsByDocId.get(a.getDocumentId()) : null,
+                    draftVer);
+            String draftDocContent = draftVer != null
+                    ? truncate(draftVer.getContent(), MAX_DOC_CONTENT_CHARS)
+                    : null;
+            row.put("currentDocContent", baseDocContent);
+            row.put("draftDocContent", draftDocContent);
 
             if (pr != null) {
                 row.put("prNumber", pr.getPrNumber());
@@ -337,6 +348,45 @@ public class DriftAlertService {
 
             return row;
         }).toList();
+    }
+
+    private static String resolveBaseContentForAlert(
+            DocumentEntity doc,
+            List<DocumentVersionEntity> versionsDesc,
+            DocumentVersionEntity draftVer) {
+        if (versionsDesc == null || versionsDesc.isEmpty()) {
+            return null;
+        }
+        Integer draftVerNum = draftVer != null ? draftVer.getVersionNum() : null;
+        if (draftVerNum != null) {
+            // Ưu tiên bản gốc trước bản nháp AI (tránh lấy nhầm chính bản nháp AI hoặc bản AI trước đó làm bản cũ)
+            for (DocumentVersionEntity v : versionsDesc) {
+                if (v.getVersionNum() != null && v.getVersionNum() < draftVerNum
+                        && !"AUTO_DRIFT_AI_REWRITE".equalsIgnoreCase(v.getTriggerType())) {
+                    return truncate(v.getContent(), MAX_DOC_CONTENT_CHARS);
+                }
+            }
+            for (DocumentVersionEntity v : versionsDesc) {
+                if (v.getVersionNum() != null && v.getVersionNum() < draftVerNum) {
+                    return truncate(v.getContent(), MAX_DOC_CONTENT_CHARS);
+                }
+            }
+        }
+        Integer activeVerNum = doc != null ? doc.getCurrentVersion() : null;
+        if (activeVerNum != null) {
+            for (DocumentVersionEntity v : versionsDesc) {
+                if (activeVerNum.equals(v.getVersionNum())
+                        && !"AUTO_DRIFT_AI_REWRITE".equalsIgnoreCase(v.getTriggerType())) {
+                    return truncate(v.getContent(), MAX_DOC_CONTENT_CHARS);
+                }
+            }
+        }
+        for (DocumentVersionEntity v : versionsDesc) {
+            if (!"AUTO_DRIFT_AI_REWRITE".equalsIgnoreCase(v.getTriggerType())) {
+                return truncate(v.getContent(), MAX_DOC_CONTENT_CHARS);
+            }
+        }
+        return truncate(versionsDesc.get(0).getContent(), MAX_DOC_CONTENT_CHARS);
     }
 
     private static DriftAlertEntity findMatchingCiAlert(
